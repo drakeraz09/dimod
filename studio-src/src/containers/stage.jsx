@@ -68,6 +68,7 @@ class Stage extends React.Component {
                 -this.props.customStageSize.height / 2,
                 this.props.customStageSize.height / 2
             );
+            this.renderer.lowMemory = !!this.props.vm.runtime.lowMemory;
             this.props.vm.setStageSize(
                 this.props.customStageSize.width,
                 this.props.customStageSize.height

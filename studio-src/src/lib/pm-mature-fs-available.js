@@ -9,12 +9,21 @@ import { isMobile } from './pm-mobile';
 import isSafari from './is-safari';
 
 // NOTE: handles point 1 & 2
-const isApiAvailable = () => !!window.showSaveFilePicker;
+const hasChromium157FilePickerBug = () => {
+    if (!navigator.userAgent.includes('Windows')) return false;
+    const m = navigator.userAgent.match(/Chrome\/(\d+)/);
+    return !!m && Number(m[1]) >= 157;
+};
+
+const hasBrokenFilePickers = () => navigator.userAgent.includes('Android') || hasChromium157FilePickerBug();
+
+const isApiAvailable = () => !!window.showSaveFilePicker && !hasBrokenFilePickers();
 
 // NOTE: handles point 3
 const isTypeFilterAvailable = () => !(isMobile() || isSafari());
 
 export {
+    hasChromium157FilePickerBug,
     isApiAvailable,
     isTypeFilterAvailable,
 };

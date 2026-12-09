@@ -195,12 +195,10 @@ const showErrorToast = (error, where) => {
     element.setAttribute('role', 'alert');
     const label = document.createElement('div');
     label.style.flex = '1';
-    const title = document.createElement('strong');
-    title.textContent = 'Something went wrong, but it was recovered. ';
     const body = document.createElement('span');
     body.style.fontFamily = 'monospace';
     body.textContent = message;
-    label.append(title, body);
+    label.append(body);
     const countElement = document.createElement('span');
     countElement.style.fontWeight = 'bold';
     const close = document.createElement('button');

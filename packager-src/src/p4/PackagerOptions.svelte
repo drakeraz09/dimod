@@ -91,7 +91,10 @@
     'zip',
     'electron-win32',
     'webview-mac',
-    'electron-linux64'
+    'electron-linux64',
+    'goapp-win64',
+    'goapp-mac',
+    'goapp-linux64'
   ].includes($options.target);
 
   const advancedOptionsInitiallyOpen = (
@@ -331,11 +334,13 @@
       'framerate',
       'interpolation',
       'highQualityPen',
+      'lowMemory',
       'maxClones',
       'fencing',
       'miscLimits',
       'dangerousOptimizations',
       'stageWidth',
+      'fixedResolution',
       'stageHeight',
       'resizeMode',
       'username'
@@ -375,6 +380,12 @@
         {$_('options.highQualityPen')}
       </label>
       <LearnMore slug="high-quality-pen" />
+    </div>
+    <div class="option">
+      <label>
+        <input type="checkbox" bind:checked={$options.lowMemory}>
+        Low memory mode (long sounds load when they first play and unload when unused)
+      </label>
     </div>
     <div class="option">
       <label>
@@ -448,6 +459,23 @@
         <LearnMore slug="packager/dynamic-stage-resize" />
       </label>
     </div>
+    <label class="option">
+      <input type="checkbox" bind:checked={$options.fixedResolution.enabled}>
+      Fixed render resolution (renders at one size and scales it to fit the window, so big windows don't cost more)
+    </label>
+    {#if $options.fixedResolution.enabled}
+      <label class="option" style="margin-left: 20px">
+        Resolution
+        <input type="number" min="0" max="4096" step="1" bind:value={$options.fixedResolution.width} placeholder={String($options.stageWidth)}>
+        &times;
+        <input type="number" min="0" max="4096" step="1" bind:value={$options.fixedResolution.height} placeholder={String($options.stageHeight)}>
+      </label>
+      <p style="margin-left: 20px">Leave at 0 to use the stage size.</p>
+      <label class="option" style="margin-left: 20px">
+        <input type="checkbox" bind:checked={$options.fixedResolution.pixelated}>
+        Sharp pixels when scaling
+      </label>
+    {/if}
   </div>
 </Section>
 
@@ -501,7 +529,96 @@
         <input type="radio" name="loading-screen-mode" value="stretch" bind:group={$options.loadingScreen.imageMode}>
         {$_('options.sizeStretch')}
       </label>
+      <label class="option">
+        <input type="radio" name="loading-screen-mode" value="tile" bind:group={$options.loadingScreen.imageMode}>
+        Tile and scroll
+      </label>
     {/if}
+    {#if !($loadingScreenImage && $options.loadingScreen.imageMode === 'tile')}
+      <label class="option">
+        Background
+        <select bind:value={$options.loadingScreen.background}>
+          <option value="solid">Solid color</option>
+          <option value="checker">Checkerboard</option>
+          <option value="stripes">Stripes</option>
+          <option value="dots">Dots</option>
+          <option value="grid">Grid</option>
+        </select>
+      </label>
+      {#if $options.loadingScreen.background !== 'solid'}
+        <label class="option">
+          Tile color
+          <ColorPicker bind:value={$options.loadingScreen.tileColor} />
+        </label>
+        <label class="option">
+          Tile size
+          <input type="number" min="4" max="512" step="1" bind:value={$options.loadingScreen.tileSize}>
+        </label>
+      {/if}
+    {/if}
+    {#if $options.loadingScreen.background !== 'solid' || ($loadingScreenImage && $options.loadingScreen.imageMode === 'tile')}
+      <label class="option">
+        Scroll speed
+        <input type="number" min="-2000" max="2000" step="1" bind:value={$options.loadingScreen.scrollX}>
+        &times;
+        <input type="number" min="-2000" max="2000" step="1" bind:value={$options.loadingScreen.scrollY}>
+      </label>
+      <p style="margin-left: 20px">Pixels per second, horizontal and vertical. 0 stops it.</p>
+    {/if}
+    <label class="option">
+      Visualizer
+      <select bind:value={$options.loadingScreen.visualizer}>
+        <option value="none">None</option>
+        <option value="bars">Bars</option>
+        <option value="wave">Wave</option>
+        <option value="ring">Ring</option>
+        <option value="pulse">Pulse</option>
+        <option value="grid">Asset grid</option>
+      </select>
+    </label>
+    <p style="margin-left: 20px">Reacts to files as they load. Asset grid draws one square per costume or sound.</p>
+    {#if $options.loadingScreen.progressBar}
+      <label class="option">
+        Bar style
+        <select bind:value={$options.loadingScreen.barStyle}>
+          <option value="solid">Solid</option>
+          <option value="segmented">Segmented</option>
+          <option value="striped">Striped</option>
+        </select>
+      </label>
+      <label class="option">
+        Bar width
+        <input type="number" min="40" max="1000" step="1" bind:value={$options.loadingScreen.barWidth}>
+      </label>
+    {/if}
+    <label class="option">
+      <input type="checkbox" bind:checked={$options.loadingScreen.percent}>
+      Show percentage
+    </label>
+    <label class="option">
+      <input type="checkbox" bind:checked={$options.loadingScreen.log}>
+      Show loading log
+    </label>
+    <p style="margin-left: 20px">Lists each file, extension and step in the corner while the project loads.</p>
+    <label class="option">
+      Font
+      <select bind:value={$options.loadingScreen.font}>
+        <option value="sans">Sans-serif</option>
+        <option value="serif">Serif</option>
+        <option value="mono">Monospace</option>
+      </select>
+    </label>
+    <label class="option">
+      Outline width
+      <input type="number" min="0" max="12" step="1" bind:value={$options.loadingScreen.stroke}>
+    </label>
+    {#if $options.loadingScreen.stroke > 0}
+      <label class="option">
+        Outline color
+        <ColorPicker bind:value={$options.loadingScreen.strokeColor} />
+      </label>
+    {/if}
+    <p style="margin-left: 20px">Outlines the text, bar and visualizer. 0 turns it off.</p>
 
     <h3>{$_('options.controls')}</h3>
     <div class="group">
@@ -883,6 +1000,21 @@
       </label>
     </div>
 
+    <div class="group">
+      <label class="option">
+        <input type="radio" name="environment" bind:group={$options.target} value="goapp-win64">
+        Windows Go applet (tiny .exe)
+      </label>
+      <label class="option">
+        <input type="radio" name="environment" bind:group={$options.target} value="goapp-mac">
+        macOS Go applet
+      </label>
+      <label class="option">
+        <input type="radio" name="environment" bind:group={$options.target} value="goapp-linux64">
+        Linux Go applet
+      </label>
+    </div>
+
     <details open={otherEnvironmentsInitiallyOpen}>
       <summary>{$_('options.otherEnvironments')}</summary>
       <p>{$_('options.otherEnvironmentsHelp')}</p>
@@ -890,6 +1022,12 @@
         <label class="option">
           <input type="radio" name="environment" bind:group={$options.target} value="zip-one-asset">
           {$_('options.zip-one-asset')}
+        </label>
+      </div>
+      <div class="group">
+        <label class="option">
+          <input type="radio" name="environment" bind:group={$options.target} value="goapp-linux-arm64">
+          Linux ARM64 Go applet
         </label>
       </div>
       <div class="group">
@@ -944,7 +1082,9 @@
       reset={$options.target.startsWith('zip') ? null : () => {
         resetOptions([
           'app.packageName',
-          'app.windowMode'
+          'app.windowMode',
+          'app.windowWidth',
+          'app.windowHeight'
         ]);
       }}
     >
@@ -966,7 +1106,17 @@
           </label>
           <p>{$_('options.versionHelp')}</p>
 
-          {#if $options.target.includes('electron')}
+          {#if $options.target.startsWith('goapp-')}
+            <label class="option">
+              Window size
+              <input type="number" min="0" max="8192" step="1" bind:value={$options.app.windowWidth}>
+              &times;
+              <input type="number" min="0" max="8192" step="1" bind:value={$options.app.windowHeight}>
+            </label>
+            <p>Leave at 0 to fit the stage.</p>
+          {/if}
+
+          {#if $options.target.includes('electron') || $options.target.startsWith('goapp-')}
             <div class="group">
               <label class="option">
                 <input type="radio" name="app-window-mode" bind:group={$options.app.windowMode} value="window">
@@ -1013,6 +1163,19 @@
             <div>
               <h2>Linux</h2>
               <p>Linux support is still experimental.</p>
+            </div>
+          {/if}
+
+          {#if $options.target.startsWith('goapp-')}
+            <div>
+              <h2>Go applet</h2>
+              <p>A single small program (about 6 MB plus your project) instead of a 100+ MB Chromium bundle. It serves your project from inside itself and shows it using the browser engine already on the computer, so it starts fast and uses less memory.</p>
+              {#if $options.target === 'goapp-win64'}
+                <p>On Windows it opens in its own window using Edge WebView2, which comes with Windows 10 and 11.</p>
+              {:else}
+                <p>It opens in an app window of Chrome, Edge, Brave, Chromium or Vivaldi if one is installed, otherwise in the default browser. It quits when that window or tab is closed.</p>
+              {/if}
+              <p>Turn on low memory mode above to keep its memory use down.</p>
             </div>
           {/if}
 

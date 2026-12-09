@@ -875,7 +875,7 @@ const LibraryModal = ({spriteName, getContext, onInsert, onUpdate, onClose}) => 
         setNote(result && result.renamed && result.renamed.length ?
             `Inserted. ${result.renamed.map(([a, b]) => `"${a}" is "${b}" here`).join(', ')}, since ${
                 result.renamed.length === 1 ? 'that id was' : 'those ids were'} already used.` :
-            'Inserted into the code.');
+            'Inserted');
     };
     const update = async imp => {
         setBusy(true);

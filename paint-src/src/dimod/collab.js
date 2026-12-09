@@ -548,6 +548,15 @@ const receivePacket = function (packet, fromId) {
     if (packet.op === 'ops') {
         for (const o of packet.ops) if (o && o.st && o.st.v > _clock) _clock = o.st.v;
         if (_gesture && _gesture.isVector) { _held.push({packet, fromId}); return; }
+        // A local change that is still waiting for its live commit (a fill picked in the side
+        // panel, say) has to go out before these are applied: applying them re-reads the
+        // baseline from the canvas, which would swallow that change as "already sent" and
+        // nobody else would ever get it.
+        if (_liveTimer && !_gesture) {
+            clearTimeout(_liveTimer);
+            _liveTimer = null;
+            commitLocalChanges(true);
+        }
         applyRemoteOps(packet, fromId);
     }
 };

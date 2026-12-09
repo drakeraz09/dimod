@@ -573,13 +573,16 @@ const stampPath2D = built => {
     return all;
 };
 const num1 = v => String(Math.round(v * 10) / 10);
+const tipIds = new WeakMap();
 const brushSkinSvg = (doc, item, ls, built, color) => {
     const skin = doc.createElementNS(SVG_NS, 'g');
-    const id = `dimod-tip-${ls.seed || 1}`;
+    const n = (tipIds.get(doc) || 0) + 1;
+    tipIds.set(doc, n);
+    const id = `dimod-tip-${ls.seed || 1}-${n}`;
     const defs = doc.createElementNS(SVG_NS, 'clipPath');
-    const tip = built.src.tip.exportSVG({precision: 3});
+    const tip = doc.createElementNS(SVG_NS, 'path');
+    tip.setAttribute('d', built.src.tip.getPathData(null, 3));
     tip.setAttribute('id', id);
-    tip.removeAttribute('fill');
     defs.appendChild(tip);
     skin.appendChild(defs);
     for (const {x, y, s, a} of built.stamps) {
@@ -898,7 +901,7 @@ const setFlag = function (flag) {
     const flags = {...(loadSettings().flags || {}), ...(pending && pending.flags), [flag]: true};
     saveSettings({flags});
 };
-const OPTION_DEFAULTS = {mergeNodeCursor: true, twoColumns: false, hoverFlyouts: true, foldTools: true, rotFollow: true, rotReach: 30, rotStart: 5, localGizmo: false};
+const OPTION_DEFAULTS = {mergeNodeCursor: true, twoColumns: false, hoverFlyouts: true, foldTools: true, rotFollow: true, rotReach: 30, rotStart: 5, localGizmo: false, altPivot: false};
 const _optionListeners = new Set();
 let _options = null;
 const getPaintOptions = function () {

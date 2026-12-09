@@ -113,7 +113,7 @@ const defineScenesBlocks = ScratchBlocks => {
     menu(ASSET_COLOURS, A.kindMenu, 'KIND', () => [['any', 'any'], ...KINDS.map(k => [k, k])]);
     asset(A.ref, {
         message0: 'asset %1',
-        args0: [{type: 'field_textdropdown', name: 'ASSET', text: '', options: () => options(assetNames('any'))}],
+        args0: [input('ASSET')],
         output: null,
         outputShape: ScratchBlocks.OUTPUT_SHAPE_ROUND,
         tooltip: 'An asset from the Assets tab. Put it in switch costume, switch backdrop or any sound block'
@@ -173,7 +173,7 @@ const scenesCategoryXML = () => {
         <block type="${S.ofSprite}"/>
     </category>`;
 };
-const refBlock = name => `<block type="${ASSET_OPCODES.ref}"><field name="ASSET">${escapeXML(name)}</field></block>`;
+const refBlock = name => `<block type="${ASSET_OPCODES.ref}">${menuInput('ASSET', ASSET_OPCODES.menu, name)}</block>`;
 const withRef = (name, shadow, field, value, ref) =>
     `<value name="${name}"><shadow type="${shadow}"><field name="${field}">${escapeXML(value || '')}</field></shadow>${ref}</value>`;
 const refInput = (name, shadow, field, value) => withRef(name, shadow, field, value, refBlock(value || ''));

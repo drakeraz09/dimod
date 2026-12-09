@@ -130,6 +130,8 @@ const apply = (doc, ops) => {
 };
 const FLUSH_MS = 40;
 const HASH_DELAY_MS = 1200;
+// how long after (re)connecting a tab counts as "may have missed things" when two copies differ
+const SETTLE_MS = 20000;
 const PRESENCE_MS = 100;
 const PRESENCE_HEARTBEAT_MS = 3000;
 const PRESENCE_EXPIRE_MS = 10000;
@@ -158,6 +160,7 @@ class AnimationCollab {
         this.known = new Map();
         this.knownOrder = new Map();
         this.edited = new Set();
+        this.joinedAt = Date.now();
         this.editors = new Set();
         this.pending = new Set();
         this.flushTimer = 0;
@@ -335,7 +338,7 @@ class AnimationCollab {
         this.hashTimers.set(target.id, setTimeout(() => {
             this.hashTimers.delete(target.id);
             const docsHash = hash(stable(this.liveDocs(target)));
-            this.send('anim-hash', {targetId: target.id, name: target.getName(), hash: docsHash});
+            this.send('anim-hash', {targetId: target.id, name: target.getName(), hash: docsHash, age: Date.now() - this.joinedAt});
         }, HASH_DELAY_MS));
     }
     sendList (target, reason) {
@@ -347,7 +350,12 @@ class AnimationCollab {
     onMessage (msg) {
         switch (msg.type) {
         case 'joined':
+            this.joinedAt = Date.now();
             this.send('anim-state-request', {});
+            // hashes made while offline are not sent; say where this tab stands now
+            for (const t of this.vm.runtime.targets) {
+                if (t.isOriginal && !t.isStage && animationsOf(t.sprite).length) this.hashSoon(t);
+            }
             break;
         case 'anim-state-request':
             for (const t of this.vm.runtime.targets) {
@@ -420,7 +428,24 @@ class AnimationCollab {
         const target = this.targetFor(msg);
         if (!target || this.hashTimers.has(target.id) || this.pending.size || (Number(msg.tv) || 0) < TV) return;
         if (msg.hash === hash(stable(this.liveDocs(target)))) return;
-        if (this.session > String(msg.author)) this.sendList(target, 'repair');
+        const push = this.pushesRepair(msg);
+        if (push) this.sendList(target, 'repair');
+        else if (push === null) this.hashSoon(target);
+    }
+    // Two copies differ: which one is sent over the other. This used to be whoever drew the
+    // larger random session id, so a tab coming back from a dropped connection (missing
+    // everything sent meanwhile) replaced everyone's animations half the time. A tab that
+    // just (re)connected now always takes the copy of one that stayed; what it changed
+    // offline was queued and reaches the others as ordinary patches. true: send mine,
+    // false: theirs will come, null: theirs should come, so make sure they hear from me.
+    pushesRepair (msg) {
+        const theirAge = Number(msg.age);
+        if (Number.isFinite(theirAge)) {
+            const meNew = Date.now() - this.joinedAt < SETTLE_MS;
+            const themNew = theirAge < SETTLE_MS;
+            if (meNew !== themNew) return themNew ? true : null;
+        }
+        return this.session > String(msg.author);
     }
     onPresence (msg) {
         if (!msg.from) return;

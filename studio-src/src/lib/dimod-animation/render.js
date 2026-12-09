@@ -1096,6 +1096,7 @@ class StyleCache {
 }
 const MB_SAMPLES = 6;
 const TRAIL_MAX = 40;
+const MAX_SURFACE_PX = 2048 * 2048;
 class Surface {
   constructor(pipe) {
     this.pipe = pipe;
@@ -1119,6 +1120,7 @@ class Surface {
     let s = Math.max(0.05, scale);
     if (W * s > max) s = max / W;
     if (H * s > max) s = max / H;
+    if (W * s * H * s > MAX_SURFACE_PX) s = Math.sqrt(MAX_SURFACE_PX / (W * H));
     const fbw = Math.max(1, Math.round(W * s));
     const fbh = Math.max(1, Math.round(H * s));
     this.W = W;
@@ -1221,6 +1223,7 @@ function renderPose(pipe, surface, compiled, pose, opts) {
       recordTrail(surface, trailKey, num, base, t, d);
       continue;
     }
+    if (alpha <= 0.001 && !(num[base + S.afterimageIntensity] > 0) && !surface.trails.has(trailKey)) continue;
     pipe.stats.layers++;
     flush();
     let L = pipe.temp(surface.fbw, surface.fbh);

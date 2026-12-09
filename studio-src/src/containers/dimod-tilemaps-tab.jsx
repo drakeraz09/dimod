@@ -260,7 +260,9 @@ class DimodTileMapsTab extends React.Component {
         if (!map) return;
         const ok = await askConfirm(`Delete the map "${map.name}"?`, {ok: 'Delete', danger: true});
         if (!ok) return;
-        this.edit(d => { d.maps.splice(d.maps.indexOf(map), 1); });
+        const at = this.doc.maps.findIndex(m => m.id === map.id);
+        if (at < 0) return;
+        this.edit(d => { d.maps.splice(at, 1); });
         const next = this.doc.maps[0] || null;
         this.setState({mapId: next ? next.id : null, layerId: next && next.layers[0] ? next.layers[0].id : null, objectId: null});
     }
@@ -314,11 +316,13 @@ class DimodTileMapsTab extends React.Component {
         this.edit(() => { map.layers.splice(i, 1); map.layers.splice(j, 0, layer); });
     }
     async deleteLayer () {
-        const map = this.map, layer = this.layer;
-        if (!map || !layer) return;
-        const ok = await askConfirm(`Delete the layer "${layer.name}"?`, {ok: 'Delete', danger: true});
+        const asked = this.layer, askedMap = this.map;
+        if (!askedMap || !asked) return;
+        const ok = await askConfirm(`Delete the layer "${asked.name}"?`, {ok: 'Delete', danger: true});
         if (!ok) return;
-        const i = map.layers.indexOf(layer);
+        const map = this.doc.maps.find(m => m.id === askedMap.id);
+        const i = map ? map.layers.findIndex(l => l.id === asked.id) : -1;
+        if (i < 0) return;
         this.edit(() => { map.layers.splice(i, 1); });
         const next = map.layers[Math.max(0, i - 1)];
         this.setState({layerId: next ? next.id : null, objectId: null});
@@ -366,8 +370,10 @@ class DimodTileMapsTab extends React.Component {
         const ok = await askConfirm(`Remove the tileset "${ts.name}"? Its tiles disappear from every map (the sprite stays).`,
             {ok: 'Remove', danger: true});
         if (!ok) return;
+        const at = this.doc.tilesets.findIndex(t => t.id === ts.id);
+        if (at < 0) return;
         this.edit(d => {
-            d.tilesets.splice(d.tilesets.indexOf(ts), 1);
+            d.tilesets.splice(at, 1);
             for (const m of d.maps) {
                 for (const l of m.layers) {
                     if (l.kind !== 'tiles') continue;
@@ -889,7 +895,7 @@ class DimodTileMapsTab extends React.Component {
                         key={t.id}
                         className={this.state.tool === t.id ? shared.iconButtonOn : shared.iconButton}
                         disabled={!map}
-                        title={`${t.label} (${t.key.toUpperCase()})${layer && layer.kind !== t.layer ? ` - on ${t.layer === 'tiles' ? 'a tile' : 'an object'} layer` : ''}`}
+                        title={`${t.label} (${t.key.toUpperCase()})${layer && layer.kind !== t.layer ? `, on ${t.layer === 'tiles' ? 'a tile' : 'an object'} layer` : ''}`}
                         onClick={() => this.setTool(t.id)}
                     >
                         <Glyph d={t.icon} />
@@ -974,7 +980,7 @@ class DimodTileMapsTab extends React.Component {
                                     onBlur={e => e.target.value !== l.name && this.setLayerField(l, 'name', e.target.value)}
                                     onKeyDown={e => e.key === 'Enter' && e.target.blur()}
                                 />
-                                {l.collides ? <span className={styles.badge} title="Solid">{'solid'}</span> : null}
+                                {l.collides ? <span className={styles.badge}>{'solid'}</span> : null}
                                 {l.front ? <span className={styles.badge} title="In front of sprites">{'front'}</span> : null}
                             </div>
                         ))}
@@ -982,8 +988,8 @@ class DimodTileMapsTab extends React.Component {
                 {active ? (
                     <div className={styles.layerOptions}>
                         <div className={styles.buttonRow}>
-                            <button className={styles.smallButton} title="Move up" onClick={() => this.moveLayer(1)}>{'Up'}</button>
-                            <button className={styles.smallButton} title="Move down" onClick={() => this.moveLayer(-1)}>{'Down'}</button>
+                            <button className={styles.smallButton} onClick={() => this.moveLayer(1)}>{'Up'}</button>
+                            <button className={styles.smallButton} onClick={() => this.moveLayer(-1)}>{'Down'}</button>
                             <button className={styles.smallButton} onClick={() => this.deleteLayer()}>{'Delete'}</button>
                         </div>
                         <label className={styles.check} title={active.kind === 'tiles' ? 'Every tile on this layer is solid' : 'Every rectangle on this layer is solid'}>

@@ -922,6 +922,11 @@ const OPTION_ROWS = [
         help: 'The selection box turns with a rotated shape, so its handles sit on the shape\'s own sides and stretching works along them. Turn off for the usual upright box.'
     },
     {
+        key: 'altPivot',
+        label: 'Hold Alt to move the pivot',
+        help: 'The pivot can only be grabbed while holding Alt, so it never gets in the way when working on small details.'
+    },
+    {
         key: 'rotFollow',
         label: 'Rotation handle follows the mouse',
         help: 'Move the mouse just outside any edge of a selection and the rotation handle slides there, so you can turn it from any side. Turn off to keep the handle in one place under the selection.'

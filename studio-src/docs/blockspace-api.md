@@ -1567,7 +1567,7 @@ in `runtime/module.js`), with full access to it. So does a custom extension's. T
 login token is in `localStorage` (`lib/dimod-auth.js`).
 
 *Done: published games play on their own origin* (`play.dimod.org`). Uploaded HTML games
-already get this from `lol.dimod.org`. Now Scratch games get it too, so a game's code can't
+already get this from `content.67jukes.org`. Now Scratch games get it too, so a game's code can't
 read the site's login. `localStorage` belongs to one origin, and the game origin serves
 nothing but the player. Who's playing still reaches the game server:
 

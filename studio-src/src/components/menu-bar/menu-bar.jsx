@@ -18,6 +18,7 @@ import LanguageSelector from '../../containers/language-selector.jsx';
 import MenuBarMenu from './menu-bar-menu.jsx';
 import ThemePicker from './theme-picker.jsx';
 import { MenuItem, MenuSection } from '../menu/menu.jsx';
+import {conflictsShown, setConflictsShown} from '../asset-panel/conflict-folder.jsx';
 import ProjectTitleInput from './project-title-input.jsx';
 import AuthorInfo from './author-info.jsx';
 import SB3Downloader from '../../containers/sb3-downloader.jsx';
@@ -725,12 +726,9 @@ class MenuBar extends React.Component {
                                     {new URLSearchParams(location.search).get('p') && (
                                         <MenuSection>
                                             {[
-                                                ['publish', 'Publish'],
-                                                ['playtest', 'Playtest link'],
                                                 ['history', 'History'],
-                                                ['templates', 'Templates'],
-                                                ['outside', 'Go outside'],
-                                                ['autosave', 'Toggle autosave']
+                                                ['people', 'People'],
+                                                ['details', 'Details']
                                             ].map(([id, label]) => (
                                                 <MenuItem
                                                     key={id}
@@ -741,9 +739,28 @@ class MenuBar extends React.Component {
                                                     {label}
                                                 </MenuItem>
                                             ))}
+                                            <MenuItem onClick={() => setConflictsShown(!conflictsShown())}>
+                                                {conflictsShown() ? 'Hide conflicts folder' : 'Show conflicts folder'}
+                                            </MenuItem>
                                         </MenuSection>
                                     )}
                                     <MenuSection>
+                                        <MenuItem
+                                            onClick={() => {
+                                                const vm = this.props.vm;
+                                                const on = !vm.runtime.lowMemory;
+                                                vm.runtime.lowMemory = on;
+                                                if (vm.renderer) vm.renderer.lowMemory = on;
+                                                try {
+                                                    localStorage.setItem('dimod.lowMemory', on ? '1' : '0');
+                                                } catch (e) {}
+                                                this.forceUpdate();
+                                            }}
+                                        >
+                                            {this.props.vm.runtime.lowMemory ?
+                                                'Low memory mode: on (applies to projects you open next)' :
+                                                'Low memory mode: off'}
+                                        </MenuItem>
                                         <MenuItem onClick={this.handleClickRestorePoints}>
                                             <FormattedMessage
                                                 defaultMessage="Restore points"

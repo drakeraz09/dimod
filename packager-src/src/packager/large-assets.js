@@ -18,9 +18,12 @@ const externalFile = (name) => [
   `https://blobs.turbowarp.xyz/${name}`
 ];
 
+import goappStubs from './goapp-stubs';
+
 const relativeScaffolding = (name) => `scaffolding/${name}`;
 
 export default {
+  ...goappStubs,
   'nwjs-win64': {
     src: externalFile('nwjs-v0.68.1-win-x64.zip'),
     sha256: '82527d29f060bad7ec041f7c0536b1376f8bad5e5584adf7e3cf7205755a106c',

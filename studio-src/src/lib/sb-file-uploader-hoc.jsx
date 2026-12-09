@@ -93,15 +93,21 @@ const SBFileUploaderHOC = function (WrappedComponent) {
                             }
                         });
                     } catch (err) {
-                        // If the user aborted it, that's not an error.
                         if (err && err.name === 'AbortError') {
                             return;
                         }
                         // eslint-disable-next-line no-console
                         console.error(err);
+                        this.createFileInput();
                     }
                 })();
             } else {
+                this.createFileInput();
+            }
+        }
+
+        createFileInput () {
+            {
                 // create <input> element and add it to DOM
                 this.inputElement = document.createElement('input');
                 

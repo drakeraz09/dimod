@@ -45,6 +45,7 @@ import {
     DimodSelectStyle as DimodSelectStyleButton
 } from '../dimod-widgets.jsx';
 import {DimodViewControls} from '../dimod-view-controls/dimod-view-controls.jsx';
+import {DimodGhostOverlay} from '../dimod-ghost/dimod-ghost.jsx';
 import {DimodSidePanel} from '../dimod-side-panel/dimod-side-panel.jsx';
 import {SelectStyles} from '../../dimod/items';
 import {LIVETEST, SYMBOLS_ENABLED} from '../../lib/dimod-flags';
@@ -605,6 +606,7 @@ const PaintEditorComponent = props => (
                         zoomLevelId={props.zoomLevelId}
                         onUpdateImage={props.onUpdateImage}
                     />
+                    <DimodGhostOverlay />
                     <DimodCollabOverlay canvas={props.canvas} />
                     {LIVETEST ? <DimodCanvasOverlay canvas={props.canvas} /> : null}
                     {LIVETEST ? <DimodCanvasMenu canvas={props.canvas} /> : null}

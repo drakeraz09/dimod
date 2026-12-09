@@ -8,6 +8,9 @@ defaultVM.setCompatibilityMode(true);
 defaultVM.extensionManager.workerMode = 'iframe';
 defaultVM.runtime.cloudOptions.limit = MAXIMUM_CLOUD_VARIABLES;
 defaultVM.attachStorage(storage);
+try {
+    defaultVM.runtime.lowMemory = localStorage.getItem('dimod.lowMemory') === '1';
+} catch (e) {}
 const initialState = defaultVM;
 
 const reducer = function (state, action) {

@@ -948,7 +948,7 @@ class DimodServerTab extends React.Component {
             forceValue = true;
         }
         this.editor.updateOptions({readOnly: this.live.mode !== 'code'});
-        const value = this.live.code || (this.live.mode === 'code' ? '' : '// Add a "when … connects" or "when … sends" block to get started');
+        const value = this.live.code || (this.live.mode === 'code' ? '' : '// Add a "when … connects" or "when … sends" block');
         if (forceValue || this.model.getValue() !== value) {
             const position = this.editor.getPosition();
             this.settingValue = true;
@@ -1115,8 +1115,7 @@ class DimodServerTab extends React.Component {
                 <span className={styles.previewText}>
                     {viewing ?
                         'This runs on a pretend server in this tab, just for you.' :
-                        'Preview: this runs on a pretend server in this tab, just for you. ' +
-                        'Make it a cloud project to run it for every player.'}
+                        'Preview... this runs on a pretend server in this tab, just for you.'}
                 </span>
                 {!viewing && cloudLoaded ? (
                     <button className={styles.previewButton} disabled={unlocking} onClick={this.handleUnlock}>

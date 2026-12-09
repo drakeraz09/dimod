@@ -793,6 +793,147 @@ cd "$(dirname "$0")"
     return zip;
   }
 
+  async addGoApp (projectZip) {
+    validatePackageName(this.options.app.packageName);
+    const target = this.options.target;
+    const packageName = this.options.app.packageName;
+    const title = this.options.app.windowTitle;
+    const stub = new Uint8Array(await this.fetchLargeAsset(target, 'arraybuffer'));
+    const size = this.computeWindowSize();
+    const icon = await Adapter.getAppIcon(this.options.app.icon);
+    projectZip.file('app.json', JSON.stringify({
+      title,
+      id: packageName,
+      width: Math.max(200, Math.round(this.options.app.windowWidth) || size.width),
+      height: Math.max(150, Math.round(this.options.app.windowHeight) || size.height),
+      mode: this.options.app.windowMode
+    }));
+    projectZip.file('icon.png', icon);
+    const payload = await projectZip.generateAsync({
+      type: 'uint8array',
+      compression: 'STORE'
+    }, (meta) => {
+      this.dispatchEvent(new CustomEvent('zip-progress', {
+        detail: {
+          progress: meta.percent / 200
+        }
+      }));
+    });
+    this.ensureNotAborted();
+
+    const withPayload = () => {
+      const trailer = new Uint8Array(16);
+      trailer.set(new TextEncoder().encode('DIMODAP1'), 0);
+      const view = new DataView(trailer.buffer);
+      view.setUint32(8, payload.length % 0x100000000, true);
+      view.setUint32(12, Math.floor(payload.length / 0x100000000), true);
+      const out = new Uint8Array(stub.length + payload.length + trailer.length);
+      out.set(stub, 0);
+      out.set(payload, stub.length);
+      out.set(trailer, stub.length + payload.length);
+      return out;
+    };
+
+    if (target === 'goapp-win64') {
+      const exe = withPayload();
+      try {
+        await this.patchGoAppIcon(exe, icon, stub.length);
+      } catch (e) {
+        console.warn('Could not set exe icon', e);
+      }
+      return {
+        data: exe,
+        type: 'application/vnd.microsoft.portable-executable',
+        filename: `${title}.exe`
+      };
+    }
+
+    const out = new (await getJSZip());
+    if (target === 'goapp-mac') {
+      const escapeXML = (str) => String(str).replace(/[<>&'"]/g, (c) => `&#${c.charCodeAt(0)};`);
+      const contents = `${title}.app/Contents/`;
+      out.file(`${contents}MacOS/${packageName}`, stub, {unixPermissions: 0o755});
+      out.file(`${contents}Resources/app.zip`, payload);
+      out.file(`${contents}Resources/AppIcon.icns`, await pngToAppleICNS(icon));
+      out.file(`${contents}Info.plist`, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>${escapeXML(packageName)}</string>
+  <key>CFBundleIdentifier</key><string>org.dimod.app.${escapeXML(packageName.replace(/[^a-z0-9-]/gi, '-'))}</string>
+  <key>CFBundleName</key><string>${escapeXML(title)}</string>
+  <key>CFBundleDisplayName</key><string>${escapeXML(title)}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleShortVersionString</key><string>${escapeXML(this.options.app.version)}</string>
+  <key>CFBundleVersion</key><string>${escapeXML(this.options.app.version)}</string>
+  <key>LSMinimumSystemVersion</key><string>10.13</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+`);
+    } else {
+      out.file(`${packageName}/${packageName}`, withPayload(), {unixPermissions: 0o755});
+      out.file(`${packageName}/icon.png`, icon);
+    }
+    return {
+      data: await out.generateAsync({
+        type: 'uint8array',
+        compression: 'STORE',
+        platform: 'UNIX'
+      }, (meta) => {
+        this.dispatchEvent(new CustomEvent('zip-progress', {
+          detail: {
+            progress: 0.5 + meta.percent / 200
+          }
+        }));
+      }),
+      type: 'application/zip',
+      filename: this.generateFilename('zip')
+    };
+  }
+
+  async patchGoAppIcon (exe, iconData, limit) {
+    if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return;
+    const image = await createImageBitmap(new Blob([iconData], {type: 'image/png'}));
+    const find = (marker) => {
+      outer: for (let i = 0; i <= limit - marker.length; i++) {
+        if (exe[i] !== marker[0]) continue;
+        for (let j = 1; j < marker.length; j++) if (exe[i + j] !== marker[j]) continue outer;
+        return i;
+      }
+      return -1;
+    };
+    for (const size of [16, 32, 48, 256]) {
+      const marker = new Uint8Array(16);
+      marker.set(new TextEncoder().encode('DIMODICO'), 0);
+      new DataView(marker.buffer).setUint32(8, size, true);
+      marker.set(new TextEncoder().encode('v1!!'), 12);
+      const at = find(marker);
+      if (at < 0) continue;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      const scale = Math.min(size / image.width, size / image.height);
+      const w = image.width * scale;
+      const h = image.height * scale;
+      ctx.drawImage(image, (size - w) / 2, (size - h) / 2, w, h);
+      const pixels = ctx.getImageData(0, 0, size, size).data;
+      for (let y = 0; y < size; y++) {
+        const row = at + (size - 1 - y) * size * 4;
+        for (let x = 0; x < size; x++) {
+          const src = (y * size + x) * 4;
+          const dst = row + x * 4;
+          exe[dst] = pixels[src + 2];
+          exe[dst + 1] = pixels[src + 1];
+          exe[dst + 2] = pixels[src];
+          exe[dst + 3] = pixels[src + 3];
+        }
+      }
+    }
+  }
+
   async addWebViewMac (projectZip) {
     validatePackageName(this.options.app.packageName);
 
@@ -892,7 +1033,8 @@ cd "$(dirname "$0")"
     return `${this.options.app.windowTitle}.${extension}`;
   }
 
-  async generateGetProjectData () {
+  async generateGetProjectData (ui) {
+    const hook = (code) => ui ? code : '';
     const result = [];
     let getProjectDataFunction = '';
     let isZip = false;
@@ -905,7 +1047,7 @@ cd "$(dirname "$0")"
       storageProgressEnd = PROGRESS_EXTRACTED_COMPRESSED;
 
       const scramble = this.options.obfuscation.enabled && this.options.obfuscation.scrambleData;
-      const sourceBytes = new Uint8Array(this.project.arrayBuffer);
+      const sourceBytes = new Uint8Array(isZip ? await this.repackProject() : this.project.arrayBuffer);
       const projectData = scramble ? sourceBytes.slice() : sourceBytes;
       let descrambleJs = '';
       if (scramble) {
@@ -969,7 +1111,8 @@ cd "$(dirname "$0")"
       getProjectDataFunction = `() => {
         const buffer = projectDecodeBuffer;
         projectDecodeBuffer = null; // Allow GC
-        const out = new Uint8Array(buffer, 0, ${projectData.length});${descrambleJs}
+        const out = new Uint8Array(buffer, 0, ${projectData.length});${descrambleJs}${hook(`
+        loadingUI.log('decoded project, ' + loadingUI.size(out.length));`)}
         return Promise.resolve(out);
       }`;
     } else {
@@ -987,7 +1130,8 @@ cd "$(dirname "$0")"
 
       getProjectDataFunction = `() => new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.onload = () => {
+        xhr.onload = () => {${hook(`
+          loadingUI.log('downloaded ' + ${JSON.stringify(src.slice(2))} + ', ' + loadingUI.size(xhr.response.byteLength));`)}
           resolve(xhr.response);
         };
         xhr.onerror = () => {
@@ -1018,7 +1162,7 @@ cd "$(dirname "$0")"
         ${isZip ? `
         let zip;
         // Allow zip to be GC'd after project loads
-        vm.runtime.on('PROJECT_LOADED', () => (zip = null));
+        vm.runtime.on('PROJECT_LOADED', () => (zip = vm.dimodZip = null));
         const findFileInZip = (path) => zip.file(path) || zip.file(new RegExp("^([^/]*/)?" + path + "$"))[0];
         storage.addHelper({
           load: (assetType, assetId, dataFormat) => {
@@ -1036,7 +1180,8 @@ cd "$(dirname "$0")"
           }
         });
         return () => (${getProjectDataFunction})().then(async (data) => {
-          zip = await Scaffolding.JSZip.loadAsync(data);
+          zip = vm.dimodZip = await Scaffolding.JSZip.loadAsync(data);${hook(`
+          loadingUI.log('unzipped ' + Object.keys(zip.files).length + ' files');`)}
           const file = findFileInZip('project.json');
           if (!file) {
             throw new Error('project.json is not in zip');
@@ -1052,11 +1197,288 @@ cd "$(dirname "$0")"
           ].filter(i => i),
           (asset) => new URL('./assets/' + asset.assetId + '.' + asset.dataFormat, location).href
         );
+        vm.dimodZip = {file: (path) => ({async: () => fetch('./assets/' + path.split('/').pop()).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status + ' ' + path))).then((b) => new Uint8Array(b))})};
         return ${getProjectDataFunction};`}
       })();
     </script>`);
 
     return result;
+  }
+
+  async generateLoadingScreen () {
+    const ls = this.options.loadingScreen;
+    const num = (v, lo, hi, d) => Number.isFinite(+v) ? Math.max(lo, Math.min(hi, +v)) : d;
+    const tile = ls.image && ls.imageMode === 'tile';
+    const vis = ls.visualizer || 'none';
+    const sw = num(ls.stroke, 0, 12, 0);
+    const size = num(ls.tileSize, 4, 512, 32);
+    const sx = num(ls.scrollX, -2000, 2000, 0);
+    const sy = num(ls.scrollY, -2000, 2000, 0);
+    const c = ls.tileColor || '#222222';
+    const patterns = {
+      checker: [`repeating-conic-gradient(${c} 0 25%, transparent 0 50%)`, size * 2],
+      stripes: [`linear-gradient(45deg, ${c} 25%, transparent 25% 50%, ${c} 50% 75%, transparent 75%)`, size],
+      dots: [`radial-gradient(${c} 25%, transparent 27%)`, size],
+      grid: [`linear-gradient(90deg, ${c} 2px, transparent 2px), linear-gradient(${c} 2px, transparent 2px)`, size]
+    };
+    const pattern = !tile && patterns[ls.background];
+    const layer = tile ? `background-image: url(${await Adapter.readAsURL(ls.image, 'tiled loading screen')});` :
+      pattern ? `background-image: ${pattern[0]}; background-size: ${pattern[1]}px ${pattern[1]}px;` : '';
+    const moving = !!layer && !!(sx || sy);
+    const ui = !!(ls.log || ls.percent || vis !== 'none' || moving);
+    const bar = ls.barStyle === 'segmented' ? 'repeating-linear-gradient(90deg, currentColor 0 8px, transparent 8px 11px)' :
+      ls.barStyle === 'striped' ? 'repeating-linear-gradient(-45deg, currentColor 0 5px, transparent 5px 10px)' : 'currentColor';
+    const font = {mono: 'monospace', serif: 'serif'}[ls.font] || 'sans-serif';
+    const css = `
+    #loading {
+      font-family: ${font};
+    }
+    #loading > * {
+      position: relative;
+    }
+    #loading > #loading-bg {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    #loading-bg > div, #loading-bg > div > div {
+      position: absolute;
+      inset: 0;
+      will-change: transform;
+    }
+    #loading-bg > div > div {
+      ${layer}
+    }
+    .progress-bar-outer {
+      width: ${num(ls.barWidth, 40, 1000, 200)}px;
+      max-width: 80vw;
+    }
+    .progress-bar-inner {
+      background: ${bar};
+    }
+    #loading-vis {
+      width: 320px;
+      height: 96px;
+      max-width: 80vw;
+      margin: 0 0 16px;
+    }
+    #loading-pct {
+      margin: 8px 0 0;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    #loading > #loading-log {
+      position: absolute;
+      left: 12px;
+      bottom: 10px;
+      margin: 0;
+      font: 12px/1.4 monospace;
+      text-align: left;
+      white-space: pre;
+      pointer-events: none;
+    }
+    ${sw ? `.loading-text, #loading-pct, #loading-log {
+      -webkit-text-stroke: ${sw * 2}px ${ls.strokeColor};
+      paint-order: stroke fill;
+    }
+    .progress-bar-outer {
+      box-shadow: 0 0 0 ${sw}px ${ls.strokeColor};
+    }` : ''}`;
+    const draw = {
+      bars: `
+        const bw = W / n;
+        g.beginPath();
+        for (let i = 0; i < n; i++) {
+          const h = Math.max(2, Math.min(1, level[i]) * (H - SW * 2 - 4));
+          g.rect(i * bw + 1 + SW, H - SW - h, bw - 2 - SW * 2, h);
+          g.rect(i * bw + 1 + SW, H - SW - Math.min(1, peak[i]) * (H - SW * 2 - 4) - 3, bw - 2 - SW * 2, 2);
+        }
+        paint();`,
+      wave: `
+        g.beginPath();
+        const a = (0.18 + kick * 0.5 + energy * 0.3) * (H / 2 - SW - 2);
+        for (let i = 0; i <= 128; i++) {
+          const u = i / 128, e = Math.sin(u * Math.PI);
+          const y = H / 2 + a * e * (Math.sin(u * 19 + t * 17) * 0.6 + Math.sin(u * 47 - t * 29) * 0.3 + Math.sin(u * 7 + t * 9) * 0.4);
+          i ? g.lineTo(u * W, y) : g.moveTo(u * W, y);
+        }
+        line(2.5);`,
+      ring: `
+        const cx = W / 2, cy = H / 2, r = H * 0.22 * (1 + kick * 0.12), spin = t * 0.9;
+        g.beginPath();
+        for (let i = 0; i < n * 2; i++) {
+          const v = Math.min(1, level[i < n ? i : n * 2 - 1 - i]), a = i / (n * 2) * Math.PI * 2 + spin, l = 2 + v * H * 0.24;
+          g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+          g.lineTo(cx + Math.cos(a) * (r + l), cy + Math.sin(a) * (r + l));
+        }
+        line(2);
+        g.beginPath();
+        g.arc(cx, cy, r - 5, -Math.PI / 2, -Math.PI / 2 + shown * Math.PI * 2);
+        line(3);`,
+      pulse: `
+        const cx = W / 2, cy = H / 2;
+        for (let i = rings.length - 1; i >= 0; i--) if ((rings[i] += dt * 1.8) > 1) rings.splice(i, 1);
+        for (const a of rings) {
+          g.globalAlpha = (1 - a) * (1 - a);
+          g.beginPath();
+          g.arc(cx, cy, 6 + (1 - (1 - a) * (1 - a)) * H * 0.48, 0, Math.PI * 2);
+          line(2);
+        }
+        g.globalAlpha = 1;
+        g.beginPath();
+        g.arc(cx, cy, H * 0.07 * (1 + kick * 0.8 + energy * 0.4), 0, Math.PI * 2);
+        paint();`,
+      grid: `
+        if (!total) return;
+        const per = Math.ceil(total / 600), m = Math.ceil(total / per), done = Math.floor(loaded / per);
+        const cols = Math.ceil(Math.sqrt(m * W / H)), cell = Math.min(W / cols, H / Math.ceil(m / cols)), ox = (W - cols * cell) / 2;
+        const box = (i, k) => g.rect(ox + (i % cols) * cell + 1 + k, Math.floor(i / cols) * cell + 1 + k, cell - 2 - k * 2, cell - 2 - k * 2);
+        g.beginPath();
+        for (let i = 0; i < done; i++) box(i, Math.max(0, (cell / 2 - 1) * (1 - Math.min(1, (t - (born[i] || 0)) * 6))));
+        paint();
+        g.globalAlpha = 0.25;
+        g.beginPath();
+        for (let i = done; i < m; i++) box(i, 0);
+        g.fill();
+        g.globalAlpha = 1;
+        for (let i = seen; i < done; i++) born[i] = t;
+        seen = done;`
+    }[vis];
+    const worker = draw && `
+      let cv, g, W = 0, H = 0, energy = 0, kick = 0, progress = 0, shown = 0, loaded = 0, total = 0, seen = 0, last = 0, beat = 0, stop = false;
+      const FG = ${JSON.stringify(this.options.appearance.foreground)}, SC = ${JSON.stringify(ls.strokeColor || '#000000')}, SW = ${sw};
+      const n = 40, level = new Float32Array(n), peak = new Float32Array(n), rings = [], born = [];
+      const next = (f) => self.requestAnimationFrame ? self.requestAnimationFrame(f) : setTimeout(() => f(performance.now()), 16);
+      const paint = () => {
+        if (SW) { g.strokeStyle = SC; g.lineWidth = SW * 2; g.stroke(); }
+        g.fillStyle = FG;
+        g.fill();
+      };
+      const line = (w) => {
+        if (SW) { g.strokeStyle = SC; g.lineWidth = w + SW * 2; g.stroke(); }
+        g.strokeStyle = FG;
+        g.lineWidth = w;
+        g.stroke();
+      };
+      const frame = (now) => {
+        if (stop) return;
+        const t = now / 1000, dt = Math.min(0.05, t - last);
+        last = t;
+        if ((beat += dt * 2.4) >= 1) { beat -= 1; kick = 1; rings.push(0); }
+        kick *= Math.pow(0.002, dt);
+        energy *= Math.pow(0.05, dt);
+        shown += (progress - shown) * Math.min(1, dt * 12);
+        for (let i = 0; i < n; i++) {
+          const x = i / n;
+          const v = 0.08 + kick * 0.75 * Math.exp(-x * 4) + (0.22 + energy * 0.4) * (0.5 + 0.5 * Math.sin(x * 9.1 + t * 7.3) * Math.sin(x * 4.3 - t * 5.1)) + energy * 0.25 * Math.random();
+          level[i] = v > level[i] ? v : Math.max(v, level[i] - dt * 2.6);
+          peak[i] = level[i] > peak[i] ? level[i] : peak[i] - dt * 0.7;
+        }
+        g.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+        g.clearRect(0, 0, W, H);
+        g.lineJoin = g.lineCap = 'round';
+        (() => {${draw}})();
+        next(frame);
+      };
+      self.onmessage = ({data: m}) => {
+        if (m.canvas) { cv = m.canvas; g = cv.getContext('2d'); }
+        if (m.w) { W = m.w; H = m.h; cv.width = Math.round(W * m.dpr); cv.height = Math.round(H * m.dpr); if (!last) next(frame); }
+        if (m.kick) { energy = Math.min(1.2, energy + m.kick); if (rings.length < 30) rings.push(0); }
+        if (m.p) progress = Math.max(progress, m.p);
+        if (m.total) { loaded = m.loaded; total = m.total; }
+        if (m.stop) stop = true;
+      };`;
+    const html = `
+    ${layer ? '<div id="loading-bg"><div><div></div></div></div>' : ''}
+    ${draw ? '<canvas id="loading-vis"></canvas>' : ''}
+    ${ls.text ? `<h1 class="loading-text">${escapeXML(ls.text)}</h1>` : ''}
+    ${ls.image && ls.imageMode === 'normal' ? `<div class="loading-image"><img src="${await Adapter.readAsURL(ls.image, 'loading-screen')}"></div>` : ''}
+    ${ls.progressBar ? '<div class="progress-bar-outer"><div class="progress-bar-inner" id="loading-inner"></div></div>' : ''}
+    ${ls.percent ? '<div id="loading-pct">0%</div>' : ''}
+    ${ls.log ? '<pre id="loading-log"></pre>' : ''}`;
+    const script = ui ? `<script>
+    const loadingUI = (() => {
+      const vis = document.getElementById('loading-vis'), pct = document.getElementById('loading-pct'), log = document.getElementById('loading-log');
+      const lines = [];
+      let progress = 0, dirty = false, raf = 0, post = () => {}, end = () => {};
+      const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+      ${moving ? `const scroll = (pw, ph) => {
+        const style = document.createElement('style'), x = document.querySelector('#loading-bg > div'), y = x.firstChild;
+        style.textContent = '@keyframes loading-x { to { transform: translateX(' + Math.sign(${sx}) * pw + 'px) } } @keyframes loading-y { to { transform: translateY(' + Math.sign(${sy}) * ph + 'px) } }';
+        document.head.appendChild(style);
+        y.style.inset = -ph + 'px ' + -pw + 'px';
+        ${sx ? `x.style.animation = 'loading-x ' + pw / ${Math.abs(sx)} + 's linear infinite';` : ''}
+        ${sy ? `y.style.animation = 'loading-y ' + ph / ${Math.abs(sy)} + 's linear infinite';` : ''}
+      };
+      ${tile ? `const img = new Image();
+      img.onload = () => scroll(img.naturalWidth, img.naturalHeight);
+      img.src = getComputedStyle(document.querySelector('#loading-bg > div > div')).backgroundImage.slice(5, -2);` : `scroll(${pattern[1]}, ${pattern[1]});`}` : ''}
+      ${draw ? `const src = ${JSON.stringify(worker)};
+      const resize = () => post({w: vis.clientWidth, h: vis.clientHeight, dpr: window.devicePixelRatio || 1});
+      let w = null;
+      if (vis.transferControlToOffscreen && window.Worker) {
+        try {
+          w = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
+        } catch (e) {
+          w = null;
+        }
+      }
+      if (w) {
+        const canvas = vis.transferControlToOffscreen();
+        w.postMessage({canvas}, [canvas]);
+        post = (m) => w.postMessage(m);
+        end = () => w.terminate();
+      } else {
+        const self = {requestAnimationFrame: (f) => requestAnimationFrame(f)};
+        new Function('self', src)(self);
+        self.onmessage({data: {canvas: vis}});
+        post = (m) => self.onmessage({data: m});
+        end = () => post({stop: true});
+      }
+      resize();
+      window.addEventListener('resize', resize);` : ''}
+      const frame = () => {
+        if (pct) pct.textContent = Math.floor(progress * 100) + '%';
+        if (dirty) { log.textContent = lines.join('\\n'); dirty = false; }
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
+      return {
+        size,
+        log (text) {
+          post({kick: 0.25});
+          if (!log) return;
+          lines.push((performance.now() / 1000).toFixed(2).padStart(6) + '  ' + text);
+          if (lines.length > 16) lines.shift();
+          dirty = true;
+        },
+        progress (p) {
+          progress = Math.max(progress, p);
+          post({p});
+        },
+        count (loaded, total) { post({loaded, total}); },
+        done () {
+          this.log('done');
+          if (log) log.textContent = lines.join('\\n');
+          cancelAnimationFrame(raf);
+          end();
+        }
+      };
+    })();
+  </script>` : '';
+    return {css, html, script, ui};
+  }
+
+  async repackProject () {
+    const JSZip = await getJSZip();
+    const zip = await JSZip.loadAsync(this.project.arrayBuffer);
+    const out = new JSZip();
+    for (const [name, file] of Object.entries(zip.files)) {
+      if (file.dir) continue;
+      const stored = /\.(png|jpe?g|gif|webp|ogg|mp3|m4a|aac|opus|flac|woff2?)$/i.test(name);
+      out.file(name, await file.async('uint8array'), {date: file.date, compression: stored ? 'STORE' : 'DEFLATE'});
+    }
+    return out.generateAsync({type: 'arraybuffer'});
   }
 
   async generateFavicon () {
@@ -1138,6 +1560,7 @@ cd "$(dirname "$0")"
     this.ensureNotAborted();
     await this.loadResources();
     this.ensureNotAborted();
+    const loading = await this.generateLoadingScreen();
     const html = encodeBigString`<!DOCTYPE html>
 <!-- Created with ${WEBSITE} -->
 <html>
@@ -1292,6 +1715,7 @@ cd "$(dirname "$0")"
     .sc-monitor-row-value-editing .sc-monitor-row-value-outer {
       background-color: ${darken(this.options.monitors.listColor)};
     }
+    ${loading.css}
     ${this.options.custom.css}
   </style>
   <meta name="theme-color" content="${this.options.appearance.background}">
@@ -1312,10 +1736,9 @@ cd "$(dirname "$0")"
 
   <div id="loading" class="screen">
     <noscript>Enable JavaScript</noscript>
-    ${this.options.loadingScreen.text ? `<h1 class="loading-text">${escapeXML(this.options.loadingScreen.text)}</h1>` : ''}
-    ${this.options.loadingScreen.image && this.options.loadingScreen.imageMode === 'normal' ? `<div class="loading-image"><img src="${await Adapter.readAsURL(this.options.loadingScreen.image, 'loading-screen')}"></div>` : ''}
-    ${this.options.loadingScreen.progressBar ? '<div class="progress-bar-outer"><div class="progress-bar-inner" id="loading-inner"></div></div>' : ''}
+    ${loading.html}
   </div>
+  ${loading.script}
 
   <div id="error" class="screen" hidden>
     <h1>Error</h1>
@@ -1345,7 +1768,8 @@ cd "$(dirname "$0")"
       errorScreenStack.textContent = debug;
     };
     const setProgress = (progress) => {
-      if (loadingInner) loadingInner.style.width = progress * 100 + '%';
+      if (loadingInner) loadingInner.style.width = progress * 100 + '%';${loading.ui ? `
+      loadingUI.progress(progress);` : ''}
     };
     const interpolate = (a, b, t) => a + t * (b - a);
 
@@ -1356,6 +1780,11 @@ cd "$(dirname "$0")"
       scaffolding.width = ${this.options.stageWidth};
       scaffolding.height = ${this.options.stageHeight};
       scaffolding.resizeMode = ${JSON.stringify(this.options.resizeMode)};
+      scaffolding.fixedResolution = ${JSON.stringify(this.options.fixedResolution && this.options.fixedResolution.enabled ? {
+        width: Math.round(this.options.fixedResolution.width) || this.options.stageWidth,
+        height: Math.round(this.options.fixedResolution.height) || this.options.stageHeight,
+        pixelated: !!this.options.fixedResolution.pixelated
+      } : null)};
       scaffolding.editableLists = ${this.options.monitors.editableLists};
       scaffolding.usePackagedRuntime = ${this.options.packagedRuntime};
       scaffolding.setup();
@@ -1372,7 +1801,26 @@ cd "$(dirname "$0")"
         videoProvider: vm.runtime.ioDevices.video.provider
       };
 
-      vm.runtime.isPackagedProject = true;
+      vm.runtime.isPackagedProject = true;${loading.ui ? `
+      const loadAsset = scaffolding.storage.load.bind(scaffolding.storage);
+      const assetKinds = {ImageVector: 'costume', ImageBitmap: 'costume', Sound: 'sound', Font: 'font'};
+      scaffolding.storage.load = (type, id, format) => loadAsset(type, id, format).then((asset) => {
+        if (asset && assetKinds[type.name]) {
+          loadingUI.log(assetKinds[type.name] + ' ' + String(id).slice(0, 8) + '.' + format + ' ' + loadingUI.size(asset.data ? asset.data.byteLength : 0));
+          loadingUI.count(scaffolding.storage._loadedAssets, scaffolding.storage._totalAssets);
+        }
+        return asset;
+      });
+      vm.runtime.on('EXTENSION_ADDED', (info) => {
+        if (!loadingScreen.hidden) loadingUI.log('extension ' + (info.name || info.id));
+      });
+      vm.runtime.on('DIMOD_ASSETS', () => {
+        const list = vm.dimodAssets ? vm.dimodAssets.list : [];
+        if (!loadingScreen.hidden && list.length) loadingUI.log('dimod assets, ' + list.length + ' files, ' + loadingUI.size(list.reduce((n, a) => n + a.size, 0)));
+      });` : ''}
+      vm.runtime.lowMemory = ${!!this.options.lowMemory};
+      vm.runtime.keepAssets = true;
+      if (vm.renderer) vm.renderer.lowMemory = ${!!this.options.lowMemory};
       ${this.options.obfuscation.enabled && this.options.obfuscation.blockExport ? `
       // dimod obfuscation: stop the running game from handing its own project back out
       {
@@ -1564,12 +2012,14 @@ cd "$(dirname "$0")"
       handleError(e);
     }
   </script>` : ''}
-  ${await this.generateGetProjectData()}
+  ${await this.generateGetProjectData(loading.ui)}
   <script>
     const run = async () => {
       const projectData = await getProjectData();
       await scaffolding.loadProject(projectData);
-      setProgress(1);
+      setProgress(1);${loading.ui ? `
+      loadingUI.log('loaded ' + vm.runtime.targets.filter((t) => t.isOriginal && !t.isStage).length + ' sprites');
+      loadingUI.done();` : ''}
       loadingScreen.hidden = true;
       if (${this.options.autoplay}) {
         scaffolding.start();
@@ -1599,10 +2049,14 @@ cd "$(dirname "$0")"
         }
       } else {
         zip = new (await getJSZip());
-        zip.file('project.zip', this.project.arrayBuffer);
+        zip.file('project.zip', this.project.type === 'blob' ? this.project.arrayBuffer : await this.repackProject());
       }
       zip.file('index.html', html);
       zip.file('script.js', this.script);
+
+      if (this.options.target.startsWith('goapp-')) {
+        return this.addGoApp(zip);
+      }
 
       if (this.options.target.startsWith('nwjs-')) {
         zip = await this.addNwJS(zip);
@@ -1696,7 +2150,20 @@ Packager.DEFAULT_OPTIONS = () => ({
     progressBar: true,
     text: '',
     imageMode: 'normal',
-    image: null
+    image: null,
+    background: 'solid',
+    tileColor: '#222222',
+    tileSize: 32,
+    scrollX: 24,
+    scrollY: 24,
+    visualizer: 'none',
+    barStyle: 'solid',
+    barWidth: 200,
+    percent: false,
+    log: false,
+    font: 'sans',
+    stroke: 0,
+    strokeColor: '#000000'
   },
   controls: {
     greenFlag: {
@@ -1741,7 +2208,15 @@ Packager.DEFAULT_OPTIONS = () => ({
     packageName: Packager.getDefaultPackageNameFromFileName(''),
     windowTitle: Packager.getWindowTitleFromFileName(''),
     windowMode: 'window',
+    windowWidth: 0,
+    windowHeight: 0,
     version: '1.0.0'
+  },
+  fixedResolution: {
+    enabled: false,
+    width: 0,
+    height: 0,
+    pixelated: false
   },
   chunks: {
     gamepad: false,
@@ -1764,7 +2239,8 @@ Packager.DEFAULT_OPTIONS = () => ({
   },
   extensions: [],
   bakeExtensions: true,
-  maxTextureDimension: 2048
+  maxTextureDimension: 2048,
+  lowMemory: false
 });
 
 export default Packager;

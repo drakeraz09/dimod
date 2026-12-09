@@ -43,7 +43,7 @@ import {
 export {isDiscrete} from './core.js';
 import { apply, getAnimationCollab } from './index.js';
 import { GpuPipeline, newDrawCmd, buildDrawCmd, Surface, renderPose, FULL_VS, UNPREMULT_FS } from './render.js';
-import { poseBounds } from './runtime.js';
+import { poseBounds, animationsOf } from './runtime.js';
 export {applyEase, cubicBezier, easeFnFor, splitEase} from './core.js';
 import {PRESETS, emitterFrom, particleEventText, ParticleSystem, parseParticleEvent, EXTENSION_ID} from '../dimod-particles.js';
 class AudioTrack {
@@ -1890,6 +1890,10 @@ class EditorState {
       onionLayer: "front",
       onionBefore: 0xff5555,
       onionAfter: 0x5599ff,
+      ghost: false,
+      ghostId: null,
+      ghostOpacity: 0.5,
+      ghostShift: 0,
       motionPath: true,
       checker: 0,
       snapToKeys: prefs.kfSnap,
@@ -2302,6 +2306,8 @@ class Viewport {
         poseAt: compiled.anyMotionBlur ? (t, i) => st.poseAt(t, (this.onionPoses["mb" + i] ||= new PoseSet(0))) : null,
       });
       if (v.onionLayer === "front") passes.push(...ghosts);
+      const ref = v.ghost ? this.ghostPass() : null;
+      if (ref) passes.push(ref);
       this.view.render(Wl, Hl, (z * pr * pw) / (w * pr), passes, { cx: -v.pvPanX / z, cy: v.pvPanY / z, fps: st.doc.fps });
       const img = this.view.readImageData();
       const ctx = this.glCanvas.getContext("2d");
@@ -2318,6 +2324,23 @@ class Viewport {
     this.buildCmds(pose, compiled, bindings);
     this.drawOverlay(pr);
     this.el.classList.toggle("k5-recording", !!(st.recording && st.playing));
+  }
+  ghostDoc() {
+    const st = this.st, id = st.view.ghostId;
+    if (!id || id === st.doc.id) return null;
+    return animationsOf(st.sprite).find((d) => d.id === id) || null;
+  }
+  ghostPass() {
+    const st = this.st, v = st.view, doc = this.ghostDoc();
+    if (!doc || v.ghostOpacity <= 0) return null;
+    const rec = this.ed.ext.recordOf(st.sprite, doc);
+    const compiled = rec.compiled;
+    const bindings = bindingsFor(st.runtime, compiled, st.target, st.sprite);
+    let t = st.sec + v.ghostShift / st.doc.fps;
+    const dur = doc.infinite ? Infinity : doc.duration;
+    if (t < 0 || t > dur) t = Number.isFinite(dur) ? ((t % dur) + dur) % dur : Math.max(0, t);
+    const pose = compiled.evaluate(t, (this.ghostPose ||= new PoseSet(0)), rec.state.data, Date.now() / 1000, bindings, null);
+    return { compiled, pose, bindings, alpha: Math.min(1, v.ghostOpacity) };
   }
   onionPasses(passes, compiled, bindings) {
     const st = this.st;

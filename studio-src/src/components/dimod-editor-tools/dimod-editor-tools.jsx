@@ -146,7 +146,6 @@ const CleanupPanel = ({vm}) => {
                 <button
                     className={styles.cleanupTextButton}
                     disabled={busy}
-                    title="Scan the project again"
                     type="button"
                     onClick={scan}
                 >
@@ -165,8 +164,7 @@ const CleanupPanel = ({vm}) => {
             <div className={styles.cleanupBody}>
                 {grouped.length === 0 ? (
                     <div className={styles.cleanupEmpty}>
-                        {issues.length ? 'Nothing matches that.' :
-                            'Nothing looks broken. No unused variables, loose blocks or missing pieces.'}
+                        {issues.length ? 'Nothing matches that.' : 'Nothing looks broken'}
                     </div>
                 ) : (
                     <React.Fragment>

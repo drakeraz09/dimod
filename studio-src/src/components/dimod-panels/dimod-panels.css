@@ -54,8 +54,6 @@
     overflow: hidden;
     font-size: 0.625rem;
     font-weight: bold;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     color: $text-primary;
     opacity: 0;
     cursor: grab;
@@ -147,8 +145,6 @@
     writing-mode: vertical-rl;
     font-size: 0.625rem;
     font-weight: bold;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
 }
 
 .resizing {

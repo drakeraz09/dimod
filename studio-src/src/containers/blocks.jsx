@@ -492,6 +492,11 @@ class Blocks extends React.Component {
                 this._renderedHidden = true;
                 return;
             }
+            // a refresh mid-drag cancels the gesture and snaps the block back
+            if (hasActiveGesture(this.workspace)) {
+                this.handleUiFontFaceLoaded();
+                return;
+            }
             const flyout = this.workspace.getFlyout();
             if (findStaleField([flyout && flyout.getWorkspace(), this.workspace]) !== null) this.handleFontChanged();
         }, 300);
@@ -501,7 +506,8 @@ class Blocks extends React.Component {
         this.offUiFontFaceLoaded = onUiFontFaceLoaded(this.handleUiFontFaceLoaded);
         this.offWidthWatch = watchFieldWidths({
             getWorkspace: () => this.workspace,
-            isActive: () => this.props.isVisible && !this.toolboxUpdateTimeout && !this.ScratchBlocks.WidgetDiv.isVisible(),
+            isActive: () => this.props.isVisible && !this.toolboxUpdateTimeout && !this.ScratchBlocks.WidgetDiv.isVisible() &&
+                !hasActiveGesture(this.workspace),
             refresh: () => {
                 clearPersistentFieldWidths(this.ScratchBlocks, true);
                 this.handleFontChanged();

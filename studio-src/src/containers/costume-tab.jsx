@@ -5,6 +5,7 @@ import { defineMessages, intlShape, injectIntl } from 'react-intl';
 import VM from 'scratch-vm';
 
 import AssetPanel from '../components/asset-panel/asset-panel.jsx';
+import ConflictFolder from '../components/asset-panel/conflict-folder.jsx';
 import PaintEditorWrapper from './paint-editor-wrapper.jsx';
 import { connect } from 'react-redux';
 import { handleFileUpload, costumeUpload } from '../lib/file-uploader.js';
@@ -431,6 +432,7 @@ class CostumeTab extends React.Component {
                     }
                 ]}
                 dragType={DragConstants.COSTUME}
+                footer={<ConflictFolder vm={vm} kind="costume" />}
                 isRtl={isRtl}
                 items={costumeData}
                 selectedItemIndex={this.state.selectedCostumeIndex}

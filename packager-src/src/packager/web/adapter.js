@@ -62,7 +62,7 @@ class WebAdapter {
   fetchExtensionScript (url) {
     return request({
       type: 'text',
-      url: url
+      url: url.replace(/^https:\/\/sharkpools-extensions\.vercel\.app\//, 'https://sharkpool-sp.github.io/SharkPools-Extensions/')
     });
   }
 }

@@ -202,13 +202,21 @@ const setStageScale = next => {
     return value;
 };
 const useStageScale = () => {
-    const [value, setValue] = useState(scale);
+    const [, setTick] = useState(0);
     useEffect(() => {
-        const onChange = () => setValue(getStageScale());
+        let frame = 0;
+        const onChange = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => setTick(t => t + 1));
+        };
         window.addEventListener(EVENT, onChange);
-        onChange();
-        return () => window.removeEventListener(EVENT, onChange);
+        window.addEventListener('resize', onChange);
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener(EVENT, onChange);
+            window.removeEventListener('resize', onChange);
+        };
     }, []);
-    return value;
+    return getStageScale();
 };
 export {MAX as STAGE_SCALE_MAX, MIN as STAGE_SCALE_MIN, loadExtensionURLWithTimeout as extensionLoadTimeoutDefault, getStageScale, loadExtensionURLWithTimeout, patchClearEffectsTint, patchLibraryAssetCorsRetry, patchServerCodeStorage, patchVM, projectDataHasComplexSprite, resolveComplexSpriteGate, setStageScale, useStageScale, patchVM as vmPatchesDefault, waitForUserChoice};

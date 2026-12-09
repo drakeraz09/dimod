@@ -1573,6 +1573,8 @@ const installBlockspaceCollab = vm => {
     const hashTimers = new Map();
     let attached = null;
     let off = null;
+    let joinedAt = Date.now();
+    const SETTLE_MS = 20000;
     const collab = () => window.dimodCollab || null;
     const send = (type, data) => {
         const c = collab();
@@ -1597,7 +1599,7 @@ const installBlockspaceCollab = vm => {
             hashTimers.delete(targetId);
             const target = vm.runtime.getTargetById(targetId);
             if (target && target.sprite.dimod) {
-                send('blockspace-hash', {targetId, name: target.getName(), hash: hash(target.sprite.dimod.source)});
+                send('blockspace-hash', {targetId, name: target.getName(), hash: hash(target.sprite.dimod.source), age: Date.now() - joinedAt});
             }
         }, HASH_DELAY_MS));
     };
@@ -1683,6 +1685,18 @@ const installBlockspaceCollab = vm => {
         const target = targetFor(msg);
         if (!target || !target.sprite.dimod || hashTimers.has(target.id)) return;
         if (msg.hash === hash(target.sprite.dimod.source)) return;
+        // Same rule as animations (lib/dimod-animation/index.js pushesRepair): a tab that just
+        // (re)connected takes the copy of one that stayed, instead of a coin flip on session ids
+        const theirAge = Number(msg.age);
+        if (Number.isFinite(theirAge)) {
+            const meNew = Date.now() - joinedAt < SETTLE_MS;
+            const themNew = theirAge < SETTLE_MS;
+            if (meNew !== themNew) {
+                if (themNew) sendState(target, 'repair');
+                else hashSoon(target.id);
+                return;
+            }
+        }
         if (session > String(msg.author)) sendState(target, 'repair');
     };
     const onMessage = msg => {
@@ -1692,7 +1706,12 @@ const installBlockspaceCollab = vm => {
         });
         switch (msg.type) {
         case 'joined':
+            joinedAt = Date.now();
             collab().send('blockspace-state-request', {author: session});
+            // hashes made while offline are not sent; say where this tab stands now
+            vm.runtime.targets.forEach(target => {
+                if (target.isOriginal && target.sprite.dimod) hashSoon(target.id);
+            });
             break;
         case 'blockspace-state-request':
             vm.runtime.targets.forEach(target => {

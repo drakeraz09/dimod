@@ -4,6 +4,7 @@ import * as PaintCollab from './dimod/collab';
 import {setPaintSuspended, flushPaintUpdate} from './lib/dimod-flags';
 import {setSymbolSource} from './dimod/items';
 import {installRafGuard} from './dimod/render';
+import {setGhostSource} from './dimod/ghost';
 
 installRafGuard();
 
@@ -12,6 +13,7 @@ export {
     ScratchPaintReducer,
     PaintCollab,
     setSymbolSource,
+    setGhostSource,
     setPaintSuspended,
     flushPaintUpdate
 };

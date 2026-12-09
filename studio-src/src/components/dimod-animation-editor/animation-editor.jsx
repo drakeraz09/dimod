@@ -27,12 +27,15 @@ import {
     SNIPPETS,
     DRAW_TOOLS,
     drawTarget,
-    newDrawingFrame
+    newDrawingFrame,
+    renderThumbnail
 } from '../../lib/dimod-animation/editor';
+import {animationsOf} from '../../lib/dimod-animation/runtime';
 import undoIcon from '../sound-editor/icon--undo.svg';
 import redoIcon from '../sound-editor/icon--redo.svg';
 import gridIcon from './grid.svg';
 import onionIcon from './onion-toggle.svg';
+import ghostIcon from './ghost-toggle.svg';
 import snapIcon from './snap-toggle.svg';
 import drawPenIcon from './draw-pen.svg';
 import drawLineIcon from './draw-line.svg';
@@ -1837,6 +1840,7 @@ class AnimationEditor extends React.Component {
                         onClick={this.h('drawMode', () => this.setState({drawMode: !this.state.drawMode}))}
                     />
                     <OnionControls ed={ed} />
+                    <GhostControls ed={ed} />
                     <GridControls ed={ed} />
                     <SnapControls ed={ed} />
                     <ToolButton
@@ -2247,6 +2251,118 @@ class OnionControls extends React.Component {
     }
 }
 OnionControls.propTypes = {ed: PropTypes.object.isRequired};
+const ghostThumbs = new WeakMap();
+class GhostControls extends React.Component {
+    constructor (props) {
+        super(props);
+        this.setRoot = el => { this.root = el; };
+        this.state = {open: false};
+        this.handleToggle = () => {
+            if (this.props.ed.viewport.ghostDoc()) this.update('ghost', !this.props.ed.st.view.ghost);
+            else this.setState({open: !this.state.open});
+        };
+        this.handleMenu = () => this.setState({open: !this.state.open});
+    }
+    componentDidMount () { this.unwatch = watchDismiss(this); }
+    componentWillUnmount () { this.unwatch(); }
+    update (key, value) {
+        const {ed} = this.props;
+        ed.st.view[key] = value;
+        ed.invalidate('view');
+        ed.st.emit('ui');
+        this.forceUpdate();
+    }
+    pick (doc) {
+        const v = this.props.ed.st.view;
+        const same = v.ghostId === doc.id && v.ghost;
+        v.ghostId = same ? null : doc.id;
+        this.update('ghost', !same);
+    }
+    thumb (doc) {
+        if (ghostThumbs.has(doc)) return ghostThumbs.get(doc);
+        const {ed} = this.props;
+        let url = '';
+        try { url = renderThumbnail(ed.ext, ed.ext.recordOf(ed.st.sprite, doc), ed.st.target, 40); } catch (e) { url = ''; }
+        ghostThumbs.set(doc, url);
+        return url;
+    }
+    stepper (key, label, min, max, scale) {
+        const v = this.props.ed.st.view;
+        const value = Math.round(v[key] * scale);
+        const set = n => this.update(key, Math.min(max, Math.max(min, Math.round(n))) / scale);
+        return (
+            <div className={styles.onionLine}>
+                <span>{label}</span>
+                <span className={styles.onionStepper}>
+                    <button
+                        className={styles.onionStep}
+                        type="button"
+                        onClick={handler(this, `${key}:dec`, () => set(value - (scale > 1 ? 5 : 1)))}
+                    >{'−'}</button>
+                    <input
+                        className={styles.onionValue}
+                        max={max}
+                        min={min}
+                        type="number"
+                        value={value}
+                        onChange={handler(this, `${key}:in`, e => set(Number(e.target.value) || 0))}
+                    />
+                    <button
+                        className={styles.onionStep}
+                        type="button"
+                        onClick={handler(this, `${key}:inc`, () => set(value + (scale > 1 ? 5 : 1)))}
+                    >{'+'}</button>
+                </span>
+            </div>
+        );
+    }
+    render () {
+        const {ed} = this.props;
+        const v = ed.st.view;
+        const docs = animationsOf(ed.st.sprite).filter(d => d.id !== ed.st.doc.id);
+        const on = v.ghost && !!ed.viewport.ghostDoc();
+        return (
+            <div className={styles.onionGroup} ref={this.setRoot}>
+                <button
+                    aria-pressed={on}
+                    className={classNames(styles.viewButton, {[styles.viewButtonOn]: on})}
+                    title="Ghost"
+                    type="button"
+                    onClick={this.handleToggle}
+                >
+                    <img alt="" className={styles.viewIcon} draggable={false} src={ghostIcon} />
+                </button>
+                <ExpandArrow open={this.state.open} title="Ghost" onClick={this.handleMenu} />
+                {this.state.open ? (
+                    <div className={styles.onionPanel}>
+                        {docs.length ? (
+                            <div className={styles.ghostGrid}>
+                                {docs.map(doc => {
+                                    const url = this.thumb(doc);
+                                    return (
+                                        <button
+                                            className={classNames(styles.ghostTile, {[styles.ghostTileOn]: on && v.ghostId === doc.id})}
+                                            key={doc.id}
+                                            title={doc.name}
+                                            type="button"
+                                            onClick={handler(this, `pick:${doc.id}`, () => this.pick(doc))}
+                                        >
+                                            {url ? <img alt="" draggable={false} src={url} /> : <span />}
+                                            <span className={styles.ghostName}>{doc.name}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        ) : <div className={styles.ghostEmpty}>{'No other animations'}</div>}
+                        {this.stepper('ghostOpacity', 'Opacity', 5, 100, 100)}
+                        {this.stepper('ghostShift', 'Offset', -9999, 9999, 1)}
+                    </div>
+                ) : null}
+            </div>
+        );
+    }
+}
+GhostControls.propTypes = {ed: PropTypes.object.isRequired};
 class GridControls extends React.Component {
     constructor (props) {
         super(props);
@@ -3298,7 +3414,7 @@ class ExpressionDialog extends React.Component {
         const first = infos[0];
         const err = this.problem();
         const {mode, text} = this.state;
-        let status = 'Looks good';
+        let status = '';
         let statusKind = 'good';
         if (err) { status = err; statusKind = 'bad'; } else if (isNothing(exprBody(text))) {
             status = 'Returns the value unchanged, so the keyframes decide.';

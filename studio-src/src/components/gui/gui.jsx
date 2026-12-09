@@ -90,6 +90,7 @@ import variablesIcon from './icon--variables.svg';
 import serverIcon from './icon--server.svg';
 import animationIcon from './icon--animation.svg';
 import filesIcon from './icon--files.svg';
+import {isApiAvailable} from '../../lib/pm-mature-fs-available';
 
 const suspendPaint = () => {
     flushPaint();
@@ -401,7 +402,7 @@ const GUIComponent = props => {
                 draggable={false}
                 src={filesIcon}
             />
-            {'Assets'}
+            <span>{'Assets'}</span>
         </div>
     </Tab>);
 
@@ -414,7 +415,7 @@ const GUIComponent = props => {
                 draggable={false}
                 src={serverIcon}
             />
-            {'Server'}
+            <span>{'Server'}</span>
         </div>
     </Tab>);
 
@@ -427,7 +428,7 @@ const GUIComponent = props => {
                 draggable={false}
                 src={tileMapsIcon}
             />
-            {'TileMaps'}
+            <span>{'TileMaps'}</span>
         </div>
     </Tab>);
 
@@ -445,7 +446,7 @@ const GUIComponent = props => {
                 draggable={false}
                 src={animationIcon}
             />
-            {'Animations'}
+            <span>{'Animations'}</span>
         </ContextMenuWrapTab>
     </Tab>);
 
@@ -650,7 +651,7 @@ const GUIComponent = props => {
                         canShare={canShare}
                         className={styles.menuBarPosition}
                         enableCommunity={enableCommunity}
-                        isDirectoryPickerSupported={!!window.showDirectoryPicker}
+                        isDirectoryPickerSupported={!!window.showDirectoryPicker && isApiAvailable()}
                         isShared={isShared}
                         logo={logo}
                         renderLogin={renderLogin}

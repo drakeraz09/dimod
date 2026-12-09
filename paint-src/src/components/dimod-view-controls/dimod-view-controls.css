@@ -362,3 +362,14 @@
 .text-button:hover {
     background: $motion-light-transparent;
 }
+
+.menu-floating {
+    animation-name: menu-float-rise;
+}
+
+@keyframes menu-float-rise {
+    from {
+        transform: translateY(14px);
+        opacity: 0;
+    }
+}

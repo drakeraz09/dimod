@@ -24,6 +24,43 @@ import Sprite from 'scratch-vm/src/sprites/sprite';
 const S = SLOT;
 const _cmd$1 = newDrawCmd();
 const GRID = 32;
+const partBox = (ctx, compiled, pose, bindings, gi, styled) => {
+    const d = buildDrawCmd(ctx, compiled, pose, gi, bindings ? bindings[gi] : null, _cmd$1);
+    if (!d) return null;
+    const num = pose.num;
+    const b = gi * NUM_SLOTS;
+    let local = 0;
+    let after = 0;
+    if (styled) {
+        local = (Math.max(0, num[b + S.glowSize] || 0) * 2) +
+            Math.max(0, num[b + S.outlineWidth] || 0) +
+            (Math.max(0, num[b + S.shadowBlur] || 0) * 2) +
+            Math.abs(num[b + S.fxChromaticX] || 0) + Math.abs(num[b + S.fxChromaticY] || 0);
+        after = Math.abs(num[b + S.shadowX] || 0) + Math.abs(num[b + S.shadowY] || 0);
+        if (d.filter) {
+            after += (d.filter.blur || 0) * 2;
+            for (const sh of d.filter.shadows) after += Math.abs(sh.x) + Math.abs(sh.y) + ((sh.blur || 0) * 2);
+        }
+    }
+    const [A, B, C, D, E, F] = d.canvas;
+    const mx = local / d.boxPx[0];
+    const my = local / d.boxPx[1];
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let k = 0; k < 4; k++) {
+        const gx = (k & 1) ? 1 + mx : -mx;
+        const gy = (k & 2) ? 1 + my : -my;
+        const x = (A * gx) + (C * gy) + E;
+        const y = -((B * gx) + (D * gy) + F);
+        if (x - after < minX) minX = x - after;
+        if (x + after > maxX) maxX = x + after;
+        if (y - after < minY) minY = y - after;
+        if (y + after > maxY) maxY = y + after;
+    }
+    return {minX, minY, maxX, maxY};
+};
 const poseBounds = (renderer, compiled, pose, bindings) => {
     const ctx = {renderer, W: 0, H: 0, texScale: 1, cx: 0, cy: 0};
     let minX = Infinity;
@@ -33,31 +70,20 @@ const poseBounds = (renderer, compiled, pose, bindings) => {
     const num = pose.num;
     for (let gi = 0; gi < compiled.groups.length; gi++) {
         if (!compiled.isVisible(pose, gi)) continue;
-        const d = buildDrawCmd(ctx, compiled, pose, gi, bindings ? bindings[gi] : null, _cmd$1);
-        if (!d) continue;
-        const b = gi * NUM_SLOTS;
-        const local = (Math.max(0, num[b + S.glowSize] || 0) * 2) +
-            Math.max(0, num[b + S.outlineWidth] || 0) +
-            (Math.max(0, num[b + S.shadowBlur] || 0) * 2) +
-            Math.abs(num[b + S.fxChromaticX] || 0) + Math.abs(num[b + S.fxChromaticY] || 0);
-        let after = Math.abs(num[b + S.shadowX] || 0) + Math.abs(num[b + S.shadowY] || 0);
-        if (d.filter) {
-            after += (d.filter.blur || 0) * 2;
-            for (const sh of d.filter.shadows) after += Math.abs(sh.x) + Math.abs(sh.y) + ((sh.blur || 0) * 2);
+        let box = partBox(ctx, compiled, pose, bindings, gi, true);
+        if (!box) continue;
+        const mi = pose.mask[gi];
+        if (mi >= 0 && !num[(gi * NUM_SLOTS) + S.maskInvert]) {
+            const m = partBox(ctx, compiled, pose, bindings, mi, false);
+            if (!m) continue;
+            box = {minX: Math.max(box.minX, m.minX - 1), minY: Math.max(box.minY, m.minY - 1),
+                maxX: Math.min(box.maxX, m.maxX + 1), maxY: Math.min(box.maxY, m.maxY + 1)};
+            if (!(box.minX < box.maxX && box.minY < box.maxY)) continue;
         }
-        const [A, B, C, D, E, F] = d.canvas;
-        const mx = local / d.boxPx[0];
-        const my = local / d.boxPx[1];
-        for (let k = 0; k < 4; k++) {
-            const gx = (k & 1) ? 1 + mx : -mx;
-            const gy = (k & 2) ? 1 + my : -my;
-            const x = (A * gx) + (C * gy) + E;
-            const y = -((B * gx) + (D * gy) + F);
-            if (x - after < minX) minX = x - after;
-            if (x + after > maxX) maxX = x + after;
-            if (y - after < minY) minY = y - after;
-            if (y + after > maxY) maxY = y + after;
-        }
+        if (box.minX < minX) minX = box.minX;
+        if (box.maxX > maxX) maxX = box.maxX;
+        if (box.minY < minY) minY = box.minY;
+        if (box.maxY > maxY) maxY = box.maxY;
     }
     if (!(minX <= maxX && minY <= maxY)) return null;
     return {minX, minY, maxX, maxY};
@@ -197,6 +223,17 @@ function mixColor(a, b, w) {
   return (Math.round(ar + (br - ar) * w) << 16) | (Math.round(ag + (bg - ag) * w) << 8) | Math.round(ab + (bb - ab) * w);
 }
 const DETAIL = { low: 0.5, medium: 1, high: 2 };
+const WARM_TRACKS = ["costume", "visible", "scaleX", "scaleY", "scale"];
+const WARM_MAX_TIMES = 256;
+// Prewarming (rasterizing every keyframe's costume at the scale it will be drawn) used to run
+// per clone, restart on every edit or size change, and spend 3ms each, so 20 clones or dragging
+// a keyframe cost a whole frame. Now: one job per (anim, scale, sprite) shared by all clones,
+// started only once that key has held still for WARM_SETTLE_MS, and one budget for the whole
+// stage per frame.
+const WARM_BUDGET_MS = 1.5;
+const WARM_SETTLE_MS = 400;
+const WARM_MAX_JOBS = 64;
+const perfNow = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
 function applyPlayMode(t, dur, mode) {
   if (!(dur > 0)) return 0;
   switch (mode) {
@@ -255,6 +292,56 @@ class StageRuntime {
       this.entries.set(id, e);
     }
     return e;
+  }
+  prewarm(e, record, compiled, bindings, data, surface, key) {
+    const jobs = (this.warmJobs ||= new Map());
+    let w = jobs.get(key);
+    if (w && w.ti >= w.times.length) return;
+    const t0 = perfNow();
+    if (!w) {
+      // the key churns while editing or resizing; only warm what stays put
+      if (e.warmKey !== key) { e.warmKey = key; e.warmSince = t0; return; }
+      if (t0 - e.warmSince < WARM_SETTLE_MS) return;
+      const doc = record.doc;
+      const times = new Set([0]);
+      for (const g of (doc && doc.groups) || []) {
+        const tr = g.tracks || {};
+        for (const name of WARM_TRACKS) {
+          const t = tr[name];
+          if (!t || !t.keyframes) continue;
+          for (const k of t.keyframes) if (Number.isFinite(k.sec)) times.add(k.sec);
+        }
+      }
+      w = { key, times: [...times].sort((x, y) => x - y).slice(0, WARM_MAX_TIMES), ti: 0, gi: 0, pose: new PoseSet(0), cmd: newDrawCmd(), ready: false };
+      if (jobs.size >= WARM_MAX_JOBS) jobs.delete(jobs.keys().next().value);
+      jobs.set(key, w);
+    }
+    if (this.warmFrame !== this.frame) { this.warmFrame = this.frame; this.warmSpent = 0; }
+    const budget = WARM_BUDGET_MS - this.warmSpent;
+    if (budget <= 0) return;
+    const now = perfNow;
+    const ctx = { renderer: this.renderer, W: surface.W || 1, H: surface.H || 1, texScale: surface.scale || 1, cx: 0, cy: 0 };
+    const n = compiled.groups.length;
+    try {
+      while (w.ti < w.times.length) {
+        if (!w.ready) {
+          compiled.evaluate(w.times[w.ti], w.pose, data, Date.now() / 1000, bindings, record.overridesArray());
+          w.ready = true;
+          w.gi = 0;
+        }
+        while (w.gi < n) {
+          const gi = w.gi++;
+          buildDrawCmd(ctx, compiled, w.pose, gi, bindings ? bindings[gi] : null, w.cmd);
+          if (now() - t0 > budget) return;
+        }
+        w.ready = false;
+        w.ti++;
+      }
+    } catch (err) {
+      w.ti = w.times.length;
+    } finally {
+      this.warmSpent += now() - t0;
+    }
   }
   show(record, target, sec, layers = null, blendPose = null) {
     if (!target || target.drawableID === undefined || !record) return false;
@@ -339,6 +426,7 @@ class StageRuntime {
       renderPose(pipe, skin.surface, p.compiled, p.pose, { ...opts, bindings: p.bindings, alpha: p.alpha, clear: first, poseAt: p.main ? opts.poseAt : null });
       first = false;
     }
+    this.prewarm(e, record, compiled, bindings, data, skin.surface, `${record.serial}|${want}|${bindingEpoch()}|${spriteSerial(sprite)}`);
     skin.contentKey = key || null;
     if (key) this.shared.set(key, e);
     skin.markContentChanged();

@@ -5,6 +5,7 @@ import { defineMessages, intlShape, injectIntl } from 'react-intl';
 import VM from 'scratch-vm';
 
 import AssetPanel from '../components/asset-panel/asset-panel.jsx';
+import ConflictFolder from '../components/asset-panel/conflict-folder.jsx';
 import soundIcon from '../components/asset-panel/icon--sound.svg';
 import soundIconRtl from '../components/asset-panel/icon--sound-rtl.svg';
 import addSoundFromLibraryIcon from '../components/asset-panel/icon--add-sound-lib.svg';
@@ -94,6 +95,18 @@ class SoundTab extends React.Component {
         if (targetId !== this.props.editingTarget) return;
         this.setState({ selectedSoundIndex: index, bulkObjs: [], bulkAnchor: null });
     }
+    ensureSoundLoaded (sound) {
+        const target = this.props.vm.editingTarget;
+        const bank = target && target.sprite && target.sprite.soundBank;
+        const player = bank && sound && bank.soundPlayers[sound.soundId];
+        if (this.pinnedSound && this.pinnedSound !== player) this.pinnedSound.pinned = false;
+        this.pinnedSound = player || null;
+        if (!player || !player.lazy) return true;
+        player.pinned = true;
+        if (player.buffer) return true;
+        player.load().then(() => this.forceUpdate(), () => {});
+        return false;
+    }
     componentDidUpdate (prevProps, prevState) {
         if (prevProps.editingTarget !== this.props.editingTarget ||
             prevState.selectedSoundIndex !== this.state.selectedSoundIndex) {
@@ -102,6 +115,8 @@ class SoundTab extends React.Component {
         }
     }
     componentWillUnmount () {
+        if (this.pinnedSound) this.pinnedSound.pinned = false;
+        this.pinnedSound = null;
         if (this.unregisterBulk) this.unregisterBulk();
         window.removeEventListener('dimod:select-sound', this.handleSelectSoundEvent);
         this.broadcastViewingSound(true );
@@ -381,6 +396,7 @@ class SoundTab extends React.Component {
                     onClick: onNewSoundFromLibraryClick
                 }] : []}
                 dragType={DragConstants.SOUND}
+                footer={<ConflictFolder vm={vm} kind="sound" />}
                 isRtl={isRtl}
                 items={sounds}
                 selectedItemIndex={this.state.selectedSoundIndex}
@@ -412,7 +428,8 @@ class SoundTab extends React.Component {
                 <div style={dimodConflictWrapperStyle}>
                     {sprite.sounds && sprite.sounds[this.state.selectedSoundIndex] ? (
                         isSupported ? (
-                            <SoundEditor soundIndex={this.state.selectedSoundIndex} />
+                            this.ensureSoundLoaded(sprite.sounds[this.state.selectedSoundIndex]) ?
+                                <SoundEditor soundIndex={this.state.selectedSoundIndex} /> : null
                         ) : (
                             <SoundEditorNotSupported />
                         )

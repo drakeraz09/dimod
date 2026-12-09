@@ -15,7 +15,7 @@ const TWSaveStatus = ({
 }) => (
     filterInlineAlerts(alertsList).length > 0 ? (
         <InlineMessages />
-    ) : projectChanged && (
+    ) : projectChanged && !new URLSearchParams(location.search).get('p') && (
         <SB3Downloader>{(_className, _downloadProjectCallback, {smartSave}) => (
             <div
                 onClick={smartSave}

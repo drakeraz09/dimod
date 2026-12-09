@@ -1,3 +1,4 @@
+import '../../../studio-src/src/lib/edge-font-guard';
 import VM from 'scratch-vm';
 import installDimodRuntime from '../dimod/runtime';
 import Renderer from 'scratch-render';
@@ -39,6 +40,7 @@ class Scaffolding extends EventTarget {
     this.width = 480;
     this.height = 360;
     this.resizeMode = 'preserve-ratio';
+    this.fixedResolution = null;
     this.editableLists = false;
     this.shouldConnectPeripherals = true;
     this.usePackagedRuntime = false;
@@ -304,7 +306,14 @@ class Scaffolding extends EventTarget {
     this._layers.style.width = `${width}px`;
     this._layers.style.height = `${height}px`;
     this._overlays.style.transform = `scale(${width / this.width}, ${height / this.height})`;
-    this.renderer.resize(width, height);
+    const fixed = this.fixedResolution;
+    if (fixed && fixed.width > 0 && fixed.height > 0) {
+      const ratio = window.devicePixelRatio || 1;
+      this.renderer.resize((fixed.width + 0.5) / ratio, (fixed.height + 0.5) / ratio);
+      this.renderer.canvas.style.imageRendering = fixed.pixelated ? 'pixelated' : '';
+    } else {
+      this.renderer.resize(width, height);
+    }
 
     this.layersRect = this._layers.getBoundingClientRect();
   }

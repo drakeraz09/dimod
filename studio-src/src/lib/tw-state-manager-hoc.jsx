@@ -99,7 +99,8 @@ class FileHashRouter extends HashRouter {
     constructor (callbacks) {
         super(callbacks);
         this.playerPath = location.pathname.substring(0, location.pathname.lastIndexOf('/') + 1);
-        this.editorPath = `${this.playerPath}editor.html`;
+        this.editorPath = `${this.playerPath}editor`;
+        if (location.pathname === `${this.editorPath}.html`) history.replaceState(history.state, '', `${this.editorPath}${location.search}${location.hash}`);
         this.playgroundPath = `${this.playerPath}playground.html`;
         this.fullscreenPath = `${this.playerPath}fullscreen.html`;
     }

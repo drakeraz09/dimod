@@ -86,6 +86,8 @@ const getStageDimensions = (stageSize, customStageSize, isFullScreen) => {
         stageDimensions.scale = stageDimensions.width / stageDimensions.widthDefault;
     } else {
         stageDimensions.scale = STAGE_DISPLAY_SCALES[stageSize] * getStageScale();
+        const fit = (window.innerWidth - 300) / stageDimensions.widthDefault;
+        if (stageSize !== STAGE_DISPLAY_SIZES.small && fit > 0.15 && stageDimensions.scale > fit) stageDimensions.scale = fit;
         stageDimensions.height = stageDimensions.scale * stageDimensions.heightDefault;
         stageDimensions.width = stageDimensions.scale * stageDimensions.widthDefault;
     }

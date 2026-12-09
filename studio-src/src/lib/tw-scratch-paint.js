@@ -26,6 +26,7 @@ const setPaintSuspended = value => {
 };
 
 const setSymbolSource = value => getRealScratchPaint().setSymbolSource(value);
+const setGhostSource = value => getRealScratchPaint().setGhostSource(value);
 
 let flushHost = null;
 const setPaintFlushHost = fn => {
@@ -48,5 +49,6 @@ export {
     setPaintSuspended,
     flushPaint,
     setPaintFlushHost,
-    setSymbolSource
+    setSymbolSource,
+    setGhostSource
 };

@@ -211,6 +211,7 @@ const Selector = props => {
                         />
                     </SortableAsset>
                 ))}
+                {props.footer || null}
             </Box>
             <BulkBar
                 count={bulkSet.length}
@@ -255,6 +256,7 @@ Selector.propTypes = {
     onExportClick: PropTypes.func,
     onItemClick: PropTypes.func.isRequired,
     onRemoveSortable: PropTypes.func,
+    footer: PropTypes.node,
     onRenameClick: PropTypes.func,
     onSendClick: PropTypes.func,
     ordering: PropTypes.arrayOf(PropTypes.number),

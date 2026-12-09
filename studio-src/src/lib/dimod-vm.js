@@ -211,7 +211,7 @@ const toTopOfGroup = (renderer, drawableId, group) => {
     const end = renderer._endIndexForKnownLayerGroup(g);
     renderer.setDrawableOrder(drawableId, end - 1, group);
 };
-const PROXY = 'https://lol.dimod.org/proxy?url=';
+const PROXY = 'https://content.67jukes.org/proxy?url=';
 const canProxy = url => {
     try {
         const parsed = new URL(url);
@@ -219,15 +219,42 @@ const canProxy = url => {
         return parsed.origin !== location.origin && !url.startsWith(PROXY);
     } catch (e) { return false; }
 };
+const desktopOffline = () => location.protocol === 'dimod:' || location.hostname === 'dimod.localhost';
+const MOVED_EXTENSION_HOSTS = {
+    'sharkpools-extensions.vercel.app': 'https://sharkpool-sp.github.io/SharkPools-Extensions'
+};
+const migrateExtensionURL = url => {
+    if (typeof url !== 'string') return url;
+    try {
+        const parsed = new URL(url);
+        const base = MOVED_EXTENSION_HOSTS[parsed.hostname];
+        return base ? base + parsed.pathname + parsed.search + parsed.hash : url;
+    } catch (e) { return url; }
+};
+const patchSkippedExtensions = manager => {
+    if (!manager || manager.__dimodSkipExtensions) return;
+    manager.__dimodSkipExtensions = true;
+    const loadExtensionURL = manager.loadExtensionURL.bind(manager);
+    manager.loadExtensionURL = (extensionURL, ...rest) => loadExtensionURL(migrateExtensionURL(extensionURL), ...rest);
+    if (manager.isExtensionURLLoaded) {
+        const isExtensionURLLoaded = manager.isExtensionURLLoaded.bind(manager);
+        manager.isExtensionURLLoaded = url => isExtensionURLLoaded(migrateExtensionURL(url));
+    }
+};
 const patchExtensionProxy = vm => {
     const manager = vm.extensionManager;
+    patchSkippedExtensions(manager);
     const security = manager && manager.securityManager;
     if (!security || security.__dimodExtensionProxy) return;
     security.__dimodExtensionProxy = true;
+    const canLoadFromProject = security.canLoadExtensionFromProject.bind(security);
+    security.canLoadExtensionFromProject = url => canLoadFromProject(migrateExtensionURL(url));
     const original = security.rewriteExtensionURL.bind(security);
     security.rewriteExtensionURL = async extensionURL => {
         const url = await original(extensionURL);
         if (!canProxy(url)) return url;
+        if (desktopOffline()) return `${location.origin}/ext?u=${encodeURIComponent(url)}`;
+        if (window.__TAURI_INTERNALS__) window.__TAURI_INTERNALS__.invoke('cache_ext', {url}).catch(() => {});
         try { await fetch(url); return url; } catch (directError) {
             const proxied = PROXY + encodeURIComponent(url);
             let problem;

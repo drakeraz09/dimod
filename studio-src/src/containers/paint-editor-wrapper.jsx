@@ -2,7 +2,8 @@ import PropTypes from 'prop-types';
 import React from 'react';
 import bindAll from 'lodash.bindall';
 import VM from 'scratch-vm';
-import PaintEditor, {flushPaint, setPaintFlushHost, setSymbolSource} from '../lib/tw-scratch-paint';
+import PaintEditor, {flushPaint, setGhostSource, setPaintFlushHost, setSymbolSource} from '../lib/tw-scratch-paint';
+import {HAS_FONT_REGEXP} from '../lib/get-costume-url';
 import {DimodFullscreenButton} from '../components/dimod-fullscreen/dimod-fullscreen.jsx';
 
 const FULLSCREEN_BUTTON = <DimodFullscreenButton />;
@@ -23,6 +24,7 @@ import {runAsRemote} from '../lib/dimod-project';
 import {connect} from 'react-redux';
 
 let flushPendingImage = null;
+let ghostOwner = null;
 const flushBeforeTargetSwitch = vm => {
     if (vm.__dimodFlushPaintOnSwitch) return;
     vm.__dimodFlushPaintOnSwitch = true;
@@ -95,6 +97,59 @@ class PaintEditorWrapper extends React.Component {
             };
             return visit(id, name);
         };
+        const ghostInfo = new Map();
+        const ghostOf = costume => {
+            let info = ghostInfo.get(costume.assetId);
+            if (!info) {
+                const vector = costume.dataFormat === 'svg';
+                let text = vector ? costume.asset.decodeText() : null;
+                const box = text && /<svg[^>]*?\sviewBox\s*=\s*["']([^"']+)["']/i.exec(text);
+                const vb = box ? box[1].trim().split(/[\s,]+/).map(Number) : null;
+                let url = null;
+                info = {
+                    vb: vb && vb.length === 4 && vb.every(Number.isFinite) ? vb : null,
+                    url: () => {
+                        if (url) return url;
+                        if (!vector) url = costume.asset.encodeDataURI();
+                        else {
+                            if (new RegExp(HAS_FONT_REGEXP).test(text)) text = inlineSvgFonts(text);
+                            url = `data:image/svg+xml;utf8,${encodeURIComponent(text)}`;
+                            text = null;
+                        }
+                        return url;
+                    }
+                };
+                ghostInfo.set(costume.assetId, info);
+                if (ghostInfo.size > 256) ghostInfo.delete(ghostInfo.keys().next().value);
+            }
+            return info;
+        };
+        setGhostSource(this.ghostSource = {
+            list: () => {
+                const target = vm.editingTarget;
+                if (!target || !target.sprite) return [];
+                return target.sprite.costumes.map((costume, index) => {
+                    if (!costume.asset) return null;
+                    const info = ghostOf(costume);
+                    const vector = costume.dataFormat === 'svg';
+                    const vb = vector ? info.vb : null;
+                    return {
+                        ref: costume,
+                        name: costume.name,
+                        assetId: costume.assetId,
+                        current: index === this.props.selectedCostumeIndex,
+                        vector,
+                        scale: vector ? 2 : 2 / (costume.bitmapResolution || 1),
+                        cx: costume.rotationCenterX - (vb ? vb[0] : 0),
+                        cy: costume.rotationCenterY - (vb ? vb[1] : 0),
+                        w: vb ? vb[2] : 0,
+                        h: vb ? vb[3] : 0,
+                        url: info.url
+                    };
+                }).filter(Boolean);
+            }
+        });
+        ghostOwner = this.ghostSource;
         setSymbolSource({
             list: () => vm.runtime.targets.filter(target => target.isOriginal).map(target => ({
                 id: target.id,
@@ -116,7 +171,12 @@ class PaintEditorWrapper extends React.Component {
         });
     }
     shouldComponentUpdate(nextProps, nextState) {
+        // selectedCostumeIndex: the open costume keeps its imageId when it moves in the list
+        // (reordered, or a collaborator added/deleted one above it). Without a re-render
+        // shownCostumeIndex stayed on the old slot and the next stroke was written into
+        // whichever costume had moved there.
         return this.props.imageId !== nextProps.imageId ||
+            this.props.selectedCostumeIndex !== nextProps.selectedCostumeIndex ||
             this.props.rtl !== nextProps.rtl ||
             this.props.name !== nextProps.name ||
             this.props.isDark !== nextProps.isDark ||
@@ -132,6 +192,10 @@ class PaintEditorWrapper extends React.Component {
         this.flushImage();
         if (flushPendingImage === this.flushImage) flushPendingImage = null;
         setPaintFlushHost(null);
+        if (ghostOwner === this.ghostSource) {
+            ghostOwner = null;
+            setGhostSource(null);
+        }
         flushCostumeBroadcast();
         this.props.vm.runtime.fontManager.off('change', this.handleUpdateFonts);
         window.removeEventListener('dimod:costume-updated', this.handleRemoteCostumeUpdated);

@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import {getDimodUserId, isApplyingRemote, runAsRemote} from './dimod-project';
+import {getDimodUserId, getLastLocalEditAt, isApplyingRemote, runAsRemote} from './dimod-project';
 import {isUserTyping} from './dimod-ui';
 import Comment from 'scratch-vm/src/engine/comment';
 import log from './log.js';
@@ -212,7 +212,8 @@ const resumePaintCollab = () => {
 const ALLOWED_COSTUME_FORMATS = new Set(['svg', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp']);
 const ALLOWED_SOUND_FORMATS = new Set(['wav', 'mp3', 'ogg']);
 const MAX_ASSET_NAME_LENGTH = 256;
-const MAX_ASSET_BASE64_CHARS = 40 * 1024 * 1024;
+// Big costumes/sounds arrive in pieces (collab-provider.js), so this is only a sanity bound
+const MAX_ASSET_BASE64_CHARS = 1024 * 1024 * 1024;
 const isValidAssetName = name => typeof name === 'string' && name.length > 0 && name.length <= MAX_ASSET_NAME_LENGTH;
 const isValidAssetData = data => typeof data === 'string' && data.length > 0 && data.length <= MAX_ASSET_BASE64_CHARS &&
     /^[A-Za-z0-9+/]*={0,2}$/.test(data);
@@ -454,6 +455,24 @@ const nameStamps = new WeakMap();
 const sentNames = new WeakMap();
 const orderStamps = new Map();
 const goneAssets = new WeakSet();
+const deadTargets = new Map();
+const deadAssets = new Map();
+const DEAD_MAX = 2000;
+const deadKey = (targetId, kind) => `${targetId}|${kind}`;
+const realUid = uid => typeof uid === 'string' && !uid.includes(':');
+const markDeadAsset = (targetId, kind, uid) => {
+    if (!realUid(uid)) return;
+    const k = deadKey(targetId, kind);
+    const set = deadAssets.get(k) || new Set();
+    if (set.size < DEAD_MAX) set.add(uid);
+    deadAssets.set(k, set);
+};
+const clearDeadAsset = (targetId, kind, uid) => {
+    const set = deadAssets.get(deadKey(targetId, kind));
+    if (set && typeof uid === 'string') set.delete(uid);
+};
+const deadAssetList = (targetId, kind) => [...(deadAssets.get(deadKey(targetId, kind)) || [])];
+const resetTombstones = () => { deadTargets.clear(); deadAssets.clear(); };
 const listOf = (target, kind) => (kind === 'costume' ? target.getCostumes() : target.sprite.sounds);
 const uids = new WeakMap();
 const freshUid = () => `${tick().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -722,8 +741,10 @@ const broadcastTileMaps = vm => {
     }, 120);
 };
 let syncRemote = 0;
+let lastRemoteAt = 0;
 const remotely = fn => {
     syncRemote++;
+    lastRemoteAt = Date.now();
     try { return fn(); } finally { syncRemote--; }
 };
 let remoteChain = Promise.resolve();
@@ -1816,10 +1837,12 @@ const diffList = (vm, id, kind, was, names, now, quiet) => {
         goneAssets.delete(o);
         sentNames.set(o, o.name);
         if (!quiet) add(vm, id, i);
+        clearDeadAsset(id, kind, uids.get(o));
     });
     was.forEach((o, i) => {
         if (!now.includes(o)) {
             sentAssets.delete(o);
+            markDeadAsset(id, kind, uids.get(o));
             if (!quiet && !goneAssets.has(o)) del(vm, id, i, names[i], o);
             goneAssets.add(o);
         } else if (o.name !== names[i] && sentNames.get(o) !== o.name) {
@@ -1836,6 +1859,7 @@ const afterOp = (vm, before, quiet) => {
     originals(vm).forEach(t => {
         const w = before.get(t.id);
         if (!w) {
+            deadTargets.delete(t.id);
             if (sentTargets.has(t.id)) return;
             sentTargets.add(t.id);
             t.getCostumes().forEach(o => sentAssets.add(o));
@@ -1849,6 +1873,7 @@ const afterOp = (vm, before, quiet) => {
     });
     before.forEach((w, id) => {
         if (vm.runtime.getTargetById(id)) return;
+        if (deadTargets.size < DEAD_MAX) deadTargets.set(id, Date.now());
         sentTargets.delete(id);
         seenTargets.delete(id);
         if (!quiet) broadcastTargetDelete(id);
@@ -1878,12 +1903,14 @@ const installCollabHooks = vm => {
     if (vm.dimodCollabHooks) return;
     vm.dimodCollabHooks = true;
     vm.dimodNoSync = remotely;
+    vm.dimodIsRemote = () => syncRemote > 0;
     const seed = () => originals(vm).forEach(t => {
         seenTargets.add(t.id);
         tagAssets(t);
     });
     seed();
     vm.runtime.on('PROJECT_LOADED', seed);
+    vm.runtime.on('PROJECT_LOADED', resetTombstones);
     vm.on('targetsUpdate', seed);
     const late = name => {
         const own = Object.prototype.hasOwnProperty.call(vm, name) ? vm[name] : null;
@@ -2370,7 +2397,7 @@ class ScenesAssetsCollab {
         }
     }
     answer (msg) {
-        if (typeof msg.req !== 'string' || this.answered.has(msg.req)) return;
+        if (typeof msg.req !== 'string' || this.answered.has(msg.req) || this.quiet) return;
         if (msg.toTab && (!window.dimodCollab || msg.toTab !== window.dimodCollab.tabId)) return;
         if (this.atimer) this.flushAssets();
         const have = msg.have && typeof msg.have === 'object' ? msg.have : {};
@@ -2399,6 +2426,7 @@ class ScenesAssetsCollab {
         const as = msg.assets && typeof msg.assets === 'object' ? msg.assets : null;
         if (!as || !Array.isArray(as.list)) return;
         const metas = as.list.filter(okMeta);
+        if (!metas.length && this.assets.list.length) return;
         const ids = new Set(metas.map(x => x.id));
         const data = as.data && typeof as.data === 'object' ? as.data : {};
         const set = {};
@@ -2430,6 +2458,7 @@ const FP_MS = 1200;
 const FP_STABLE = 2;
 const FP_QUIET_MS = 2000;
 const FP_SETTLE_MS = 8000;
+const FP_RECENT_MS = 3000;
 const fpH = s => (hashString(String(s)) >>> 0).toString(36);
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const xtraCache = new WeakMap();
@@ -2558,14 +2587,25 @@ const setContent = (vm, kind, o, e, bytes) => {
 const okEntry = (kind, e) => e && isValidAssetName(e.name) && typeof e.assetId === 'string' &&
     (kind === 'costume' ? ALLOWED_COSTUME_FORMATS.has(e.dataFormat) && Number.isFinite(e.rx) && Number.isFinite(e.ry) : ALLOWED_SOUND_FORMATS.has(e.dataFormat)) &&
     (e.data === undefined || isValidAssetData(e.data));
-const healList = async (vm, t, kind, list) => {
+const listState = (t, kind, have) => ({
+    list: listOf(t, kind).map(o => (kind === 'costume' ?
+        {name: o.name, uid: uidOf(o), assetId: o.assetId, dataFormat: o.dataFormat, rx: o.rotationCenterX, ry: o.rotationCenterY,
+            res: o.bitmapResolution || 1, data: have.has(o.assetId) || !o.asset ? undefined : uint8ToBase64(o.asset.data)} :
+        {name: o.name, uid: uidOf(o), assetId: o.assetId, dataFormat: o.dataFormat, rate: o.rate, sampleCount: o.sampleCount,
+            data: have.has(o.assetId) || !o.asset ? undefined : uint8ToBase64(o.asset.data)})),
+    dead: deadAssetList(t.id, kind)
+});
+const healList = async (vm, t, kind, list, theirDead, fromTab, pushed) => {
     if (!Array.isArray(list) || list.length > 5000 || !list.every(e => okEntry(kind, e))) return;
     if (kind === 'costume' && !list.length) return;
     const st = vm.runtime.storage;
     const cur = listOf(t, kind).slice();
     const shown = kind === 'costume' ? t.getCostumes()[t.currentCostume] : null;
+    const dead = new Set(Array.isArray(theirDead) ? theirDead.filter(realUid).slice(0, DEAD_MAX) : []);
+    const myDead = deadAssets.get(deadKey(t.id, kind)) || new Set();
     const used = new Set();
     const final = [];
+    let uneven = false;
     const bytesOf = e => (typeof e.data === 'string' ? base64ToUint8(e.data) : assetBytes(vm, e.assetId));
     const pick = f => cur.find(x => !used.has(x) && f(x));
     list.forEach((e, i) => {
@@ -2580,12 +2620,15 @@ const healList = async (vm, t, kind, list) => {
         const same = o.assetId === e.assetId && o.dataFormat === e.dataFormat && (kind !== 'costume' ||
             (r2(o.rotationCenterX) === r2(e.rx) && r2(o.rotationCenterY) === r2(e.ry) && (o.bitmapResolution || 1) === (e.res || 1)));
         if (same) return;
+        if (pushed) { uneven = true; return; }
         const bytes = bytesOf(e);
         if (bytes) jobs.push(setContent(vm, kind, o, e, bytes));
     });
+    const skip = new Set();
     for (let i = 0; i < list.length; i++) {
         if (final[i]) continue;
         const e = list[i];
+        if (realUid(e.uid) && myDead.has(e.uid)) { skip.add(i); uneven = true; continue; }
         const bytes = bytesOf(e);
         if (!bytes) return;
         const vec = e.dataFormat === 'svg';
@@ -2604,49 +2647,76 @@ const healList = async (vm, t, kind, list) => {
     }
     await Promise.all(jobs);
     remotely(() => {
-        const now = listOf(t, kind);
-        for (const o of now.slice()) {
-            if (final.includes(o)) continue;
+        const theirs = [];
+        const entry = new Map();
+        list.forEach((e, i) => { if (final[i] && !skip.has(i)) { theirs.push(final[i]); entry.set(final[i], e); } });
+        const now = listOf(t, kind).slice();
+        const kept = now.filter(o => !theirs.includes(o) && !dead.has(uidOf(o)));
+        if (kind === 'costume' && !theirs.length && !kept.length) return;
+        for (const o of now) {
+            if (theirs.includes(o) || kept.includes(o)) continue;
             goneAssets.add(o);
             sentAssets.delete(o);
             const i = listOf(t, kind).indexOf(o);
             if (kind === 'costume') t.deleteCostume(i);
             else t.deleteSound(i);
         }
-        final.forEach((o, i) => {
-            o.name = list[i].name;
+        const merged = theirs.slice();
+        for (const o of kept) {
+            const before = now[now.indexOf(o) - 1];
+            const at = before ? merged.indexOf(before) : -1;
+            merged.splice(at === -1 ? (before ? merged.length : 0) : at + 1, 0, o);
+        }
+        if (kept.length) uneven = true;
+        theirs.forEach(o => {
+            const e = entry.get(o);
+            if (!pushed || !listOf(t, kind).some(x => x !== o && x.name === e.name)) o.name = e.name;
             sentNames.set(o, o.name);
             sentAssets.add(o);
-            if (typeof list[i].uid === 'string' && list[i].uid.length < 200) uids.set(o, list[i].uid);
+            if (typeof e.uid === 'string' && e.uid.length < 200) uids.set(o, e.uid);
         });
         if (kind === 'costume') {
-            t.sprite.costumes = final.slice();
-            const back = shown ? final.indexOf(shown) : -1;
-            t.setCostume(back !== -1 ? back : Math.min(t.currentCostume, final.length - 1));
-            const ed = vm.editingTarget === t ? final.length : 0;
+            t.sprite.costumes = merged.slice();
+            const back = shown ? merged.indexOf(shown) : -1;
+            t.setCostume(back !== -1 ? back : Math.min(t.currentCostume, merged.length - 1));
+            const ed = vm.editingTarget === t ? merged.length : 0;
             for (let i = 0; i < ed; i++) notifyCostumeUpdated(t.id, i);
-        } else { t.sprite.sounds = final.slice(); }
+        } else { t.sprite.sounds = merged.slice(); }
         vm.runtime.emitProjectChanged();
         vm.emitTargetsUpdate();
     });
+    if (uneven && !pushed && fromTab && window.dimodCollab) {
+        const have = new Set(list.map(e => e.assetId));
+        window.dimodCollab.send('blocks-state', {area: `${kind === 'costume' ? 'c' : 's'}:${t.id}`, push: 1, toTab: fromTab, state: listState(t, kind, have)});
+    }
 };
 const healSprites = async (vm, state) => {
     if (!state || !Array.isArray(state.list) || state.list.length > 2000) return;
     const want = state.list.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && x.name);
     const ids = new Set(want.map(x => x.id));
-    for (const t of originals(vm)) if (!t.isStage && !ids.has(t.id)) remotely(() => vm.deleteSprite(t.id));
+    const dead = new Set(Array.isArray(state.dead) ? state.dead.filter(x => typeof x === 'string').slice(0, DEAD_MAX) : []);
+    const push = [];
+    for (const t of originals(vm)) {
+        if (t.isStage || ids.has(t.id)) continue;
+        if (dead.has(t.id)) remotely(() => vm.deleteSprite(t.id));
+        else push.push(t.id);
+    }
     const sprites = state.sprites && typeof state.sprites === 'object' ? state.sprites : {};
     for (let i = 0; i < want.length; i++) {
         const x = want[i];
-        if (vm.runtime.getTargetById(x.id) || typeof sprites[x.id] !== 'string') continue;
+        if (vm.runtime.getTargetById(x.id)) continue;
+        if (deadTargets.has(x.id)) { broadcastTargetDelete(x.id); continue; }
+        if (typeof sprites[x.id] !== 'string') continue;
         try { await applyRemoteTargetCreate(vm, {targetId: x.id, sprite: sprites[x.id], name: x.name, after: i ? want[i - 1].id : null}); } catch (e) {}
     }
-    const wrong = want.filter(x => { const t = vm.runtime.getTargetById(x.id); return t && !t.isStage && t.getName() !== x.name; });
+    const taken = new Set(originals(vm).filter(t => !ids.has(t.id)).map(t => t.getName()));
+    const wrong = want.filter(x => { const t = vm.runtime.getTargetById(x.id); return t && !t.isStage && t.getName() !== x.name && !taken.has(x.name); });
     remotely(() => {
-        wrong.forEach((x, i) => vm.renameSprite(x.id, `${x.name} ${i}~`));
+        wrong.forEach((x, i) => vm.renameSprite(x.id, `${x.name} ${i}~`));
         wrong.forEach(x => vm.renameSprite(x.id, x.name));
     });
     await applyRemoteTargetReorder(vm, {order: want.map(x => x.id)});
+    push.forEach(id => { if (vm.runtime.getTargetById(id)) broadcastTargetCreate(vm, id); });
 };
 const healFonts = (vm, list) => {
     const fm = vm.runtime.fontManager;
@@ -2704,6 +2774,11 @@ class Converge {
         this.attached = null;
         this.off = null;
         this.heals = 0;
+        this.lat = {};
+        this.unsettled = null;
+        this.fresh = true;
+        this.lastRound = 0;
+        vm.runtime.on('PROJECT_LOADED', () => { this.fresh = true; });
         vm.runtime.on('PROJECT_RUN_START', () => { this.running = true; });
         vm.runtime.on('PROJECT_RUN_STOP', () => { this.running = false; });
         setInterval(() => this.round(), FP_MS);
@@ -2717,30 +2792,56 @@ class Converge {
     }
     busy () {
         const vm = this.vm;
+        const c = window.dimodCollab;
+        // edits still waiting to go out (after a reconnect): peers do not have them yet, so
+        // comparing or pulling now would trade this tab's newest work for their older copy
+        const unsent = !!c && Array.isArray(c.queuedData) && c.queuedData.length > 0;
         return !vm.__dimodProjectFullyLoaded || this.running || !!vm.runtime.sequencer.activeThread || vm.dimodRemoteTargetCreates > 0 ||
-            syncRemote > 0 || (scenesCollab && scenesCollab.quiet > 0);
+            syncRemote > 0 || (scenesCollab && scenesCollab.quiet > 0) || unsent;
     }
     round () {
         this.attach();
         const c = window.dimodCollab;
-        if (!c || !c.joined || !c.peerCount || this.busy()) return;
+        if (!c || !c.joined || this.busy()) return;
+        const now = Date.now();
+        if (!c.peerCount) {
+            if (now - this.born > 3000) { this.fresh = false; this.unsettled = new Set(); }
+            return;
+        }
         let areas;
         try { areas = fpAreas(this.vm); } catch (e) { return; }
-        const now = Date.now();
-        for (const k in areas) if (this.mine[k] !== areas[k]) this.at[k] = now;
+        const local = this.lastRound > 0 && now - this.lastRound < FP_MS * 3 && getLastLocalEditAt() >= this.lastRound && lastRemoteAt < this.lastRound;
+        this.lastRound = now;
+        for (const k in areas) {
+            if (this.mine[k] === areas[k]) continue;
+            this.at[k] = now;
+            if (local) this.lat[k] = now;
+        }
+        if (this.fresh) { this.fresh = false; this.unsettled = new Set(Object.keys(areas)); }
         this.mine = areas;
         const top = fpH(Object.keys(areas).sort().map(k => k + areas[k]).join());
         for (const [tab, p] of this.peers) if (now - p.seen > FP_MS * 5) this.peers.delete(tab);
         const off = [...this.peers.values()].filter(p => p.top !== top);
         const want = off.some(p => p.areasTop !== p.top);
-        c.send('workspace-health', {fp: 1, top, age: now - this.born, areas: off.length || this.asked ? areas : undefined, want: want || undefined});
+        const full = off.length || this.asked;
+        const un = this.unsettled ? [...this.unsettled].filter(k => k in areas) : [];
+        const la = {};
+        if (full) for (const k in this.lat) if (k in areas && now - this.lat[k] < 600000) la[k] = now - this.lat[k];
+        c.send('workspace-health', {fp: 3, top, age: now - this.born, areas: full ? areas : undefined, want: want || undefined,
+            un: full ? un.slice(0, 4000) : undefined, la: full ? la : undefined});
         this.asked = false;
         this.top = top;
         if (off.length) this.compare(now);
     }
     compare (now) {
-        const voters = [{tab: tabOf(), age: now - this.born, areas: this.mine}];
-        for (const [tab, p] of this.peers) if (p.areas && p.areasTop === p.top) voters.push({tab, age: p.age + (now - p.seen), areas: p.areas});
+        const settledIn = (v, k) => (v.un ? !v.un.has(k) : v.age > FP_SETTLE_MS);
+        const voters = [{tab: tabOf(), age: now - this.born, areas: this.mine, un: this.unsettled || new Set(), ago: k => (this.lat[k] ? now - this.lat[k] : Infinity)}];
+        for (const [tab, p] of this.peers) {
+            if (!p.areas || p.areasTop !== p.top) continue;
+            const since = now - p.seen;
+            voters.push({tab, age: p.age + since, areas: p.areas, un: p.un || null,
+                ago: k => (p.la && Number.isFinite(p.la[k]) ? p.la[k] + since : Infinity)});
+        }
         if (voters.length < 2) return;
         const keys = new Set();
         voters.forEach(v => Object.keys(v.areas).forEach(k => keys.add(k)));
@@ -2755,12 +2856,14 @@ class Converge {
             if (n < (core ? FP_STABLE * 5 : FP_STABLE)) continue;
             const groups = new Map();
             for (const v of vs) {
-                const g = groups.get(v.areas[k]) || {val: v.areas[k], votes: 0, tabs: []};
-                if (v.age > FP_SETTLE_MS || vs.every(x => x.age <= FP_SETTLE_MS)) g.votes++;
+                const g = groups.get(v.areas[k]) || {val: v.areas[k], votes: 0, tabs: [], ago: Infinity};
+                if (settledIn(v, k) || vs.every(x => !settledIn(x, k))) g.votes++;
                 g.tabs.push(v.tab);
+                g.ago = Math.min(g.ago, v.ago(k));
                 groups.set(v.areas[k], g);
             }
-            const win = [...groups.values()].sort((a, b) => (b.votes - a.votes) || (a.tabs.sort()[0] < b.tabs.sort()[0] ? -1 : 1))[0];
+            const win = [...groups.values()].sort((a, b) => (b.votes - a.votes) ||
+                (Math.abs(a.ago - b.ago) > FP_RECENT_MS ? a.ago - b.ago : 0) || (a.tabs.sort()[0] < b.tabs.sort()[0] ? -1 : 1))[0];
             if (win.val === this.mine[k] || now - (this.at[k] || 0) < FP_QUIET_MS || (this.cool[k] || 0) > now) continue;
             const src = win.tabs.filter(t => t !== tabOf()).sort()[0];
             if (src) this.ask(k, src, now);
@@ -2798,17 +2901,13 @@ class Converge {
         const t = k[1] === ':' ? vm.runtime.getTargetById(id) : null;
         let state = null;
         if (k.startsWith('b:') && t) state = serializeTargetBlocks(vm, t);
-        else if (k.startsWith('c:') && t) {
-            state = {list: t.getCostumes().map(o => ({name: o.name, uid: uidOf(o), assetId: o.assetId, dataFormat: o.dataFormat, rx: o.rotationCenterX, ry: o.rotationCenterY,
-                res: o.bitmapResolution || 1, data: have.has(o.assetId) || !o.asset ? undefined : uint8ToBase64(o.asset.data)}))};
-        } else if (k.startsWith('s:') && t) {
-            state = {list: t.sprite.sounds.map(o => ({name: o.name, uid: uidOf(o), assetId: o.assetId, dataFormat: o.dataFormat, rate: o.rate, sampleCount: o.sampleCount,
-                data: have.has(o.assetId) || !o.asset ? undefined : uint8ToBase64(o.asset.data)}))};
-        } else if (k === 'sp') {
+        else if (k.startsWith('c:') && t) state = listState(t, 'costume', have);
+        else if (k.startsWith('s:') && t) state = listState(t, 'sound', have);
+        else if (k === 'sp') {
             const ts = originals(vm).filter(x => !x.isStage);
             const sprites = {};
             for (const x of ts) if (!have.has(x.id)) sprites[x.id] = await vm.exportSprite(x.id, 'base64');
-            state = {list: ts.map(x => ({id: x.id, name: x.getName()})), sprites};
+            state = {list: ts.map(x => ({id: x.id, name: x.getName()})), sprites, dead: [...deadTargets.keys()]};
         } else if (k === 'tm') state = {doc: JSON.stringify(vm.runtime.dimodTileMaps || null)};
         else if (k === 'fo') {
             state = {list: vm.runtime.fontManager.fonts.map(f => ({family: f.family, fallback: f.fallback, system: !!f.system,
@@ -2845,7 +2944,7 @@ class Converge {
         } else if (k.startsWith('c:') || k.startsWith('s:')) {
             if (!t) return;
             if (k.startsWith('c:') && vm.editingTarget === t && isPaintGestureActive()) { this.cool[k] = 0; return; }
-            queued(() => healList(vm, t, k[0] === 'c' ? 'costume' : 'sound', s.list)).catch(e => log.warn('collab: list heal failed', e));
+            queued(() => healList(vm, t, k[0] === 'c' ? 'costume' : 'sound', s.list, s.dead, msg.fromTab, false)).catch(e => log.warn('collab: list heal failed', e));
         } else if (k === 'sp') healSprites(vm, s).catch(e => log.warn('collab: sprite heal failed', e));
         else if (k === 'tm') {
             if (typeof s.doc !== 'string') return;
@@ -2867,22 +2966,45 @@ class Converge {
         this.heals++;
         log.warn(`collab: healed ${k} from a peer`);
     }
+    pushed (msg) {
+        const k = msg.area;
+        const s = msg.state;
+        if (this.busy() || !s || !(k.startsWith('c:') || k.startsWith('s:'))) return;
+        const vm = this.vm;
+        const t = vm.runtime.getTargetById(k.slice(2));
+        if (!t) return;
+        if (k.startsWith('c:') && vm.editingTarget === t && isPaintGestureActive()) return;
+        queued(() => healList(vm, t, k[0] === 'c' ? 'costume' : 'sound', s.list, s.dead, msg.fromTab, true)).catch(e => log.warn('collab: list merge failed', e));
+        log.warn(`collab: merged ${k} from a peer`);
+    }
     onMessage (msg) {
         const c = window.dimodCollab;
-        if (msg.type === 'joined') { this.born = Date.now(); this.peers.clear(); return; }
+        if (msg.type === 'joined') { this.born = Date.now(); this.peers.clear(); this.fresh = true; return; }
         if (msg.type === 'workspace-health' && msg.fp && typeof msg.fromTab === 'string') {
             const p = this.peers.get(msg.fromTab) || {};
             p.seen = Date.now();
             p.top = String(msg.top);
             p.age = Number(msg.age) || 0;
-            if (msg.areas && typeof msg.areas === 'object') { p.areas = msg.areas; p.areasTop = p.top; }
+            if (msg.areas && typeof msg.areas === 'object') {
+                p.areas = msg.areas;
+                p.areasTop = p.top;
+                p.un = Array.isArray(msg.un) ? new Set(msg.un.filter(x => typeof x === 'string')) : null;
+                p.la = msg.la && typeof msg.la === 'object' ? msg.la : null;
+                if (this.unsettled && this.unsettled.size) {
+                    for (const k of [...this.unsettled]) if (!(k in this.mine) || msg.areas[k] === this.mine[k]) this.unsettled.delete(k);
+                }
+            }
             this.peers.set(msg.fromTab, p);
             if (msg.want) this.asked = true;
-            if (p.top === this.top) for (const k in this.back) delete this.back[k];
+            if (p.top === this.top) {
+                for (const k in this.back) delete this.back[k];
+                if (this.unsettled) this.unsettled.clear();
+            }
             return;
         }
         if (!c || msg.toTab !== c.tabId || typeof msg.area !== 'string') return;
         if (msg.type === 'blocks-state-request') this.answer(msg).catch(e => log.warn('collab converge answer', e));
+        else if (msg.type === 'blocks-state' && msg.push) this.pushed(msg);
         else if (msg.type === 'blocks-state') this.take(msg);
     }
 }

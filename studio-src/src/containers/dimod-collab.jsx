@@ -18,7 +18,7 @@ import log from '../lib/log';
 class DimodCollabBanner extends React.Component {
     constructor (props) {
         super(props);
-        bindAll(this, ['handleDesync', 'handleDismiss', 'handleResync', 'handleRestore']);
+        bindAll(this, ['handleDesync', 'handleDismiss', 'handleResync', 'handleRestore', 'handleReload', 'handleLogin', 'handleSaveCopy']);
         this.state = {notice: null};
     }
     componentDidMount () { window.addEventListener('dimod:collab-desync', this.handleDesync); }
@@ -28,7 +28,12 @@ class DimodCollabBanner extends React.Component {
     }
     handleDesync (e) {
         const detail = (e && e.detail) || {};
+        if (detail.clear) {
+            if (this.state.notice && detail.clear.includes(this.state.notice.reason)) this.handleDismiss();
+            return;
+        }
         clearTimeout(this._hideTimer);
+        if (this.state.notice && this.state.notice.force && !detail.force) return;
         this.setState({notice: detail});
         if (detail.reason === 'too-large') this._hideTimer = setTimeout(this.handleDismiss, 15000);
     }
@@ -41,33 +46,48 @@ class DimodCollabBanner extends React.Component {
             this.props.vm, 'Project (before resync)', RestorePointAPI.TYPE_MANUAL
         ).then(done, done);
     }
+    handleReload () { window.dispatchEvent(new CustomEvent('dimod:reload-wanted')); }
+    handleLogin () { window.open('/login', '_blank', 'noopener'); }
+    handleSaveCopy () { window.dispatchEvent(new CustomEvent('dimod:toolbar-action', {detail: 'copy'})); }
     render () {
         const {notice} = this.state;
         if (!notice) return null;
+        const calm = notice.reason === 'outdated' || notice.reason === 'draft';
         const btn = {
-            marginLeft: 8, padding: '2px 10px', borderRadius: 4, border: '1px solid rgba(255,255,255,0.6)',
-            background: 'transparent', color: '#fff', cursor: 'pointer', fontSize: 12
+            marginLeft: 8, padding: '1px 9px', borderRadius: 4, border: '1px solid currentColor',
+            background: 'transparent', color: 'inherit', cursor: 'pointer', font: 'inherit', fontSize: 12
         };
         return (
             <div
                 style={{
                     position: 'fixed', top: 52, left: '50%', transform: 'translateX(-50%)', zIndex: 5000,
-                    background: '#c0392b', color: '#fff', padding: '8px 14px', borderRadius: 6, fontSize: 13,
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.35)', maxWidth: '80vw'
+                    background: calm ? 'var(--ui-primary, #fff)' : '#c0392b', color: calm ? 'var(--text-primary, #575e75)' : '#fff',
+                    border: calm ? '1px solid var(--ui-black-transparent, rgba(0,0,0,.25))' : 'none',
+                    boxShadow: calm ? '0 0 0 1px var(--looks-secondary, #855cd6)' : 'none',
+                    padding: '6px 12px', borderRadius: 4, fontSize: 13, maxWidth: '80vw'
                 }}
                 role="alert"
             >
-                {notice.text || 'Your session may be out of sync with collaborators.'}
+                {notice.text || 'This tab might be out of sync with everyone else...'}
                 {notice.canRestore ? (
                     <button
                         style={btn}
                         onClick={this.handleRestore}
                     >{notice.reason === 'draft' ? 'Open restore points' : 'Restore my version'}</button>
                 ) : null}
+                {notice.reason === 'login' ? (
+                    <button style={btn} onClick={this.handleLogin}>{'Log in'}</button>
+                ) : null}
+                {notice.reason === 'no-access' ? (
+                    <button style={btn} onClick={this.handleSaveCopy}>{'Save a copy'}</button>
+                ) : null}
                 {notice.reason === 'gap' ? (
                     <button style={btn} onClick={this.handleResync}>{'Resync'}</button>
                 ) : null}
-                <button style={btn} onClick={this.handleDismiss}>{'Dismiss'}</button>
+                {notice.reason === 'outdated' ? (
+                    <button style={btn} onClick={this.handleReload}>{notice.force ? 'Reload' : 'Save and reload'}</button>
+                ) : null}
+                {notice.force ? null : <button style={btn} onClick={this.handleDismiss}>{notice.reason === 'outdated' ? 'Later' : 'Dismiss'}</button>}
             </div>
         );
     }

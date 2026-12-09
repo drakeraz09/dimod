@@ -11,7 +11,10 @@ import {updateViewBounds} from '../../reducers/view-bounds';
 import {redrawSelectionBox} from '../../reducers/selected-items';
 import {GRID_SIZES, setViewOption, Panels, setPanel} from '../../reducers/dimod';
 import {setViewRotation, getRotation} from '../../dimod/items';
+import {DimodGhostButton} from '../dimod-ghost/dimod-ghost.jsx';
+import floatMenu from '../../lib/float-menu';
 import styles from './dimod-view-controls.css';
+const floating = floatMenu(styles.menuFloating);
 import tiltIcon from './tilt.svg';
 import gridIcon from './grid.svg';
 import rulersIcon from './rulers.svg';
@@ -146,6 +149,7 @@ const messages = defineMessages({
         description: 'Button that shows every keyboard shortcut',
         id: 'paint.viewControls.shortcuts'
     },
+    ghost: {defaultMessage: 'Ghost', description: 'Show other costumes faintly over the canvas', id: 'paint.viewControls.ghost'},
     layers: {defaultMessage: 'Layers', description: 'Toggle the Layers panel', id: 'paint.viewControls.layers'},
     history: {defaultMessage: 'History', description: 'Toggle the History panel', id: 'paint.viewControls.history'}
 });
@@ -277,6 +281,7 @@ class DimodViewControls extends React.Component {
                     >
                         <img className={styles.icon} draggable={false} src={boundlessIcon} />
                     </button>
+                    <DimodGhostButton title={f(messages.ghost)} />
                     <button
                         className={classNames(styles.button, {[styles.active]: this.props.panel === Panels.LAYERS})}
                         data-panel={Panels.LAYERS}
@@ -313,7 +318,7 @@ class DimodViewControls extends React.Component {
                         {turn ? <span className={styles.tiltBadge}>{`${turn}°`}</span> : null}
                     </button>
                     {this.state.menu === 'tilt' ? (
-                        <div className={classNames(styles.menu, styles.menuGrid, styles.menuTilt)}>
+                        <div className={classNames(styles.menu, styles.menuGrid, styles.menuTilt)} ref={floating}>
                             <TiltWheel angle={turn} resetTitle={f(messages.unturn)} title={f(messages.tiltWheel)} />
                         </div>
                     ) : null}
@@ -326,7 +331,7 @@ class DimodViewControls extends React.Component {
                     {`${toPercent(zoom)}%`}
                 </button>
                 {this.state.menu === 'zoom' ? (
-                    <div className={classNames(styles.menu, styles.menuGrid, styles.menuZoom)}>
+                    <div className={classNames(styles.menu, styles.menuGrid, styles.menuZoom)} ref={floating}>
                         <input
                             autoFocus
                             className={styles.input}
@@ -350,7 +355,7 @@ class DimodViewControls extends React.Component {
                     </div>
                 ) : null}
                 {this.state.menu === 'grid' && this.props.gridAddon ? (
-                    <div className={classNames(styles.menu, styles.menuGrid)}>
+                    <div className={classNames(styles.menu, styles.menuGrid)} ref={floating}>
                         <label className={styles.menuGridLine}>
                             {f(messages.snap)}
                             <input checked={this.props.snap} type="checkbox" onChange={this.handleToggleSnap} />

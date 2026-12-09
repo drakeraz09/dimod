@@ -68,6 +68,13 @@ const vmManagerHOC = function (WrappedComponent) {
                         .loadProject(this.props.projectData)
                         .then(() => {
                             this.props.vm.__dimodProjectFullyLoaded = true;
+                            if (!this.props.isPlayerOnly) {
+                                try {
+                                    window.dimodLoadBase = {json: this.props.vm.saveProjectSb3DontZip()['project.json'], at: Date.now()};
+                                } catch (e) {
+                                    window.dimodLoadBase = null;
+                                }
+                            }
                             if (this.props.vm.__dimodRepairedOnLoad === "stage" && !this.props.isPlayerOnly) {
                                 showErrorToast(
                                     "This project was missing its Stage, so a blank one was added. Your sprites and code are untouched.",

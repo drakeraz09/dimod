@@ -108,3 +108,20 @@
 .cancel-button {
     color: black;
 }
+
+.people-modal.people-modal {
+    width: min(420px, calc(100vw - 2rem));
+    height: min(420px, calc(100vh - 2rem));
+    margin: max(1rem, calc(50vh - 210px)) auto 0;
+    display: flex;
+    flex-direction: column;
+}
+.people-modal > div {
+    flex: 1;
+    min-height: 0;
+}
+.people-modal .body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}

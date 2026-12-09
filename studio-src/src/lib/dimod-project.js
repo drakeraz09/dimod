@@ -63,7 +63,7 @@ const enableCloudProject = async () => {
         return null;
     } catch (e) { return 'Could not reach Dimod'; }
 };
-const DIT_ICON = 'https://lol.dimod.org/stuff/dit.png';
+const DIT_ICON = 'https://content.67jukes.org/stuff/dit.png';
 let purchasePrompt = null;
 const setCloudPurchasePrompt = fn => {
     purchasePrompt = fn;
@@ -241,19 +241,54 @@ const referencedAssetNames = files => {
 };
 const jsonKeyOf = t => (t && t.isStage ? '\u0000stage' : `t:${t && t.name}`);
 const strCrc = str => crc32(new TextEncoder().encode(str));
-const jsonPatchFor = (files, base) => {
+const jsonCrcsOf = obj => {
+    if (!obj || !Array.isArray(obj.targets)) return null;
+    const order = obj.targets.map(jsonKeyOf);
+    if (new Set(order).size !== order.length) return null;
+    const crcs = {};
+    for (const k of Object.keys(obj)) if (k !== 'targets') crcs[`$${k}`] = strCrc(JSON.stringify(obj[k]));
+    obj.targets.forEach((t, i) => { crcs[order[i]] = strCrc(JSON.stringify(t)); });
+    return crcs;
+};
+const jsonCrcsOfText = text => {
+    try { return jsonCrcsOf(JSON.parse(typeof text === 'string' ? text : new TextDecoder().decode(text))); } catch (e) { return null; }
+};
+const jsonOfText = text => {
+    try {
+        const obj = JSON.parse(typeof text === 'string' ? text : new TextDecoder().decode(text));
+        return obj && Array.isArray(obj.targets) ? obj : null;
+    } catch (e) { return null; }
+};
+// mineObj is the project.json this tab had at its own last save (or load): mine holds its
+// crcs. For every key that changed, the patch carries that old value as its base, and the
+// server merges base -> now onto whatever is stored (backend utils/projectMerge.js). So a
+// save only ever changes or deletes what this tab itself changed or deleted.
+const jsonPatchFor = (files, mine, srv, mineObj) => {
     const obj = parsedProjectJson(files);
-    if (!obj || !Array.isArray(obj.targets) || !base) return null;
+    if (!obj || !Array.isArray(obj.targets) || !mine || !mineObj || !Array.isArray(mineObj.targets)) return null;
     const order = obj.targets.map(jsonKeyOf);
     if (new Set(order).size !== order.length) return null;
     const set = {}, crcs = {};
-    const put = (k, v) => { const c = strCrc(JSON.stringify(v)); crcs[k] = c; if (base[k] !== c) set[k] = v; };
+    const put = (k, v) => { const c = strCrc(JSON.stringify(v)); crcs[k] = c; if (mine[k] !== c) set[k] = v; };
     for (const k of Object.keys(obj)) if (k !== 'targets') put(`$${k}`, obj[k]);
     obj.targets.forEach((t, i) => put(order[i], t));
-    const del = Object.keys(base).filter(k => !(k in crcs));
+    const del = Object.keys(mine).filter(k => !(k in crcs));
     const was = {};
-    for (const k of Object.keys(set).concat(del)) was[k] = k in base ? base[k] : null;
-    return {patch: {set, del, base: was, order}, crcs, empty: Object.keys(set).length === 0 && del.length === 0};
+    for (const k of Object.keys(set).concat(del)) was[k] = srv && k in srv ? srv[k] : null;
+    const byKey = new Map(mineObj.targets.map(t => [jsonKeyOf(t), t]));
+    const byId = new Map(mineObj.targets.filter(t => t && t.id !== undefined).map(t => [String(t.id), t]));
+    const bases = {};
+    for (const k of Object.keys(set).concat(del)) {
+        if (k[0] === '$') {
+            const f = k.slice(1);
+            bases[k] = Object.prototype.hasOwnProperty.call(mineObj, f) ? mineObj[f] : null;
+            continue;
+        }
+        const t = set[k];
+        bases[k] = (t && t.id !== undefined && byId.get(String(t.id))) || byKey.get(k) || null;
+    }
+    return {patch: {v: 2, set, del, base: was, bases, order}, crcs, obj,
+        empty: Object.keys(set).length === 0 && del.length === 0};
 };
 const buildJsonDiff = (files, patch, changed, removed) => {
     const out = {'__dimod_diff_manifest.json': new TextEncoder().encode(JSON.stringify({removed, changed, jp: 1})),
@@ -612,4 +647,4 @@ const listenToProjectChat = onMessage => {
         ws = null;
     };
 };
-export {DIT_ICON, attachEditClock, buildJsonDiff, captureProjectFiles, captureProjectFilesSync, jsonPatchFor, confirmAndEnableCloud, decodeDimodToken, dimodDecryptProject, enableCloudProject, fetchProjectName, getCloudState, getDimodCustomLibrary, getDimodProjectId, getDimodToken, getDimodUserId, getDimodUsername, getLastLocalEditAt, getLocalEditSeq, getProjectThreadId, getSaveHealth, getSeeInsideId, getUnsavedEditCount, hasUnsavedLocalEdits, isApplyingRemote, isCloudProject, listenToProjectChat, loadCloudState, loadSeeInside, manifestFor, manifestsEqual, markLocalEdit, markSavedThrough, missingReferencedAssets, onCloudStateChange, projectCache, readZipManifest, referencedAssetNames, remixSeenProject, runAsRemote, saveProjectName, sendProjectChatMessage, setCloudPurchasePrompt, setSaveHealth, totalSize, touchRecentProject, whenCloudStateLoaded, zipFiles};
+export {DIT_ICON, attachEditClock, buildJsonDiff, captureProjectFiles, captureProjectFilesSync, jsonPatchFor, jsonCrcsOfText, jsonOfText, parsedProjectJson, confirmAndEnableCloud, decodeDimodToken, dimodDecryptProject, enableCloudProject, fetchProjectName, getCloudState, getDimodCustomLibrary, getDimodProjectId, getDimodToken, getDimodUserId, getDimodUsername, getLastLocalEditAt, getLocalEditSeq, getProjectThreadId, getSaveHealth, getSeeInsideId, getUnsavedEditCount, hasUnsavedLocalEdits, isApplyingRemote, isCloudProject, listenToProjectChat, loadCloudState, loadSeeInside, manifestFor, manifestsEqual, markLocalEdit, markSavedThrough, missingReferencedAssets, onCloudStateChange, projectCache, readZipManifest, referencedAssetNames, remixSeenProject, runAsRemote, saveProjectName, sendProjectChatMessage, setCloudPurchasePrompt, setSaveHealth, totalSize, touchRecentProject, whenCloudStateLoaded, zipFiles};

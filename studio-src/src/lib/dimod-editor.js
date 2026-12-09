@@ -23,9 +23,7 @@ const rememberItem = id => {
     try { localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...recentIds().filter(r => r !== id)].slice(0, 8))); } catch (e) {
     }
 };
-const DEFAULT_EXTENSIONS = [
-    {id: 'SPcomments', url: 'https://sharkpools-extensions.vercel.app/extension-code/Better-Comments.js'}
-];
+const DEFAULT_EXTENSIONS = [];
 const HIDDEN_CATEGORY_IDS = new Set([...DEFAULT_EXTENSIONS.map(ext => ext.id), 'jgDev']);
 const hideFromPalette = categories => categories.filter(category => !HIDDEN_CATEGORY_IDS.has(category.id));
 const isEditor = () => {
@@ -852,7 +850,7 @@ const installMarquee = workspace => {
         }
     }, true);
     document.addEventListener('keydown', e => {
-        if (!selected.size) return;
+        if (!selected.size || !workspace.isVisible()) return;
         const editing = e.target && (
             e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable
         );
@@ -1232,7 +1230,9 @@ const actionItems = vm => {
             if (name && name.trim()) vm.renameSprite(sprite.id, name.trim());
         }, {...s, keywords: 'name title'});
         add('delete-sprite', `Delete ${sprite.getName()}`, async () => {
-            if (await askConfirm(`Delete "${sprite.getName()}"?`)) vm.deleteSprite(sprite.id);
+            if (!(await askConfirm(`Delete "${sprite.getName()}"?`))) return;
+            vm.dimodSkipDeleteConfirm = true;
+            try { vm.deleteSprite(sprite.id); } finally { vm.dimodSkipDeleteConfirm = false; }
         }, {...s, keywords: 'remove trash'});
         add('toggle-visible', sprite.visible ? `Hide ${sprite.getName()}` : `Show ${sprite.getName()}`,
             () => vm.postSpriteInfo({visible: !sprite.visible}), {...s, keywords: 'visible'});

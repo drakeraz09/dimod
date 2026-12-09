@@ -147,7 +147,7 @@ const ProjectFetcherHOC = function (WrappedComponent) {
                     log.error(configError);
                     return;
                 }
-                projectUrl = `${process.env.DIMOD_WARP_ASSET_BASE}/${dimodId}.dat`;
+                projectUrl = `${process.env.DIMOD_WARP_ASSET_BASE}/${dimodId}.dat${params.get("v") ? `?v=${encodeURIComponent(params.get("v"))}` : ""}`;
                 sameOriginUrl = `${SAME_ORIGIN_API}/warp-assets/${encodeURIComponent(dimodId)}.dat`;
             } else {
                 projectUrl = params && params.get("project_url");
@@ -277,9 +277,9 @@ const ProjectFetcherHOC = function (WrappedComponent) {
                 })();
                 const download = (url, host, options) => progressMonitor
                     .fetchWithProgress(url, options)
-                    .catch(() => {
+                    .catch((err) => {
                         throw new Error(
-                            `Couldn't download the project from ${host} (network error or blocked by CORS)`,
+                            `Couldn't download the project from ${host} (network error or blocked by CORS: ${err && err.message})`,
                         );
                     })
                     .then(async (r) => {

@@ -269,6 +269,7 @@ class BoundingBoxTool {
                 hitResult = hitResults[i];
                 mode = BoundingBoxModes.ROTATE;
             } else if (hitResults[i].item.data && hitResults[i].item.data.isPivotHandle) {
+                if (getPaintOptions().altPivot && !(event.modifiers && event.modifiers.alt)) continue;
                 pivotHitResult = hitResults[i];
             }
         }

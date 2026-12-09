@@ -1,6 +1,8 @@
 import compatBlocks from 'scratch-vm/src/compiler/compat-blocks';
 import Cast from 'scratch-vm/src/util/cast';
 import RenderedTarget from 'scratch-vm/src/sprites/rendered-target';
+import Blocks from 'scratch-vm/src/engine/blocks';
+import uid from 'scratch-vm/src/util/uid';
 import {costumeUpload, soundUpload} from './file-uploader';
 const KEY = 'dimodScenes';
 const ASSETS_KEY = 'dimodAssets';
@@ -393,11 +395,10 @@ class AssetHost {
     revokeUrls () { this.urls.forEach(url => URL.revokeObjectURL(url)); this.urls.clear(); }
     async loadFrom (meta, zip) {
         const gen = this.loadGen = (this.loadGen || 0) + 1;
-        this.clear();
         const list = Array.isArray(meta) ? meta.filter((a, i, all) => a && a.id && a.name && a.ext && all.findIndex(b => b && b.id === a.id) === i) : [];
         const got = await Promise.all(list.map(async a => {
-            const entry = zip && zip.file ? zip.file(`${ASSETS_DIR}${a.id}.${a.ext}`) : null;
-            return entry ? [a, await entry.async('uint8array')] : null;
+            const entry = zip && zip.file ? zip.file(`${ASSETS_DIR}${a.id}.${a.ext}`) || zip.file(`${a.id}.${a.ext}`) : null;
+            return entry ? entry.async('uint8array').then(bytes => [a, bytes], () => null) : null;
         }));
         if (gen !== this.loadGen) return;
         this.clear();
@@ -564,10 +565,21 @@ class AssetHost {
         const sound = ref.item;
         if (ref.owner.sprite === target.sprite) return {bank, id: sound.soundId};
         const source = ref.owner.sprite.soundBank && ref.owner.sprite.soundBank.soundPlayers[sound.soundId];
-        if (!source || !source.buffer) return null;
+        if (!source || (!source.buffer && !source.lazy)) return null;
         if (!this.borrowed.has(bank)) this.borrowed.set(bank, new Map());
         const cache = this.borrowed.get(bank);
         const known = cache.get(sound.soundId);
+        if (source.lazy) {
+            if (known && known.lazy === source && bank.soundPlayers[known.id]) return {bank, id: known.id};
+            const lazyPlayer = new source.constructor(this.runtime.audioEngine, {
+                id: newId('dimodborrow'),
+                buffer: null,
+                lazy: () => source.load()
+            });
+            bank.addSoundPlayer(lazyPlayer);
+            cache.set(sound.soundId, {id: lazyPlayer.id, lazy: source});
+            return {bank, id: lazyPlayer.id};
+        }
         if (known && known.buffer === source.buffer && bank.soundPlayers[known.id]) return {bank, id: known.id};
         if (known && bank.soundPlayers[known.id]) {
             bank.soundPlayers[known.id].stop();
@@ -909,6 +921,25 @@ const patchRenames = vm => {
     wrap('renameCostume', assetRename(M.costumeOf, 'COSTUME', t => t.getCostumes()));
     wrap('renameSound', assetRename(M.soundOf, 'SOUND', t => t.sprite.sounds));
 };
+const patchAssetRefInput = () => {
+    const proto = Blocks.prototype;
+    if (proto.__dimodAssetRefPatched) return;
+    proto.__dimodAssetRefPatched = true;
+    const original = proto.createBlock;
+    proto.createBlock = function (block) {
+        const field = block && block.opcode === ASSET_OPCODES.ref && block.fields && block.fields.ASSET;
+        if (field && !(block.inputs && block.inputs.ASSET)) {
+            const id = uid();
+            original.call(this, {
+                id, opcode: ASSET_OPCODES.menu, inputs: {}, fields: {ASSET: {name: 'ASSET', value: field.value}},
+                next: null, topLevel: false, parent: block.id, shadow: true
+            });
+            block.inputs = {...block.inputs, ASSET: {name: 'ASSET', block: id, shadow: id}};
+            delete block.fields.ASSET;
+        }
+        return original.call(this, block);
+    };
+};
 const patchTargets = () => {
     const proto = RenderedTarget.prototype;
     if (proto.__dimodScenesPatched) return;
@@ -955,7 +986,7 @@ const patchSerialization = (vm, assets) => {
         scenes.loading = true;
         const meta = projectJSON && projectJSON.extensionData ? projectJSON.extensionData[ASSETS_KEY] : null;
         return Promise.resolve(deserialize(projectJSON, zip))
-            .then(result => assets.loadFrom(meta, zip).then(() => { assets.warmSkins(); return result; }))
+            .then(result => assets.loadFrom(meta, zip || vm.dimodZip).then(() => { assets.warmSkins(); return result; }))
             .finally(() => { scenes.loading = false; });
     };
 };
@@ -968,6 +999,7 @@ const installScenesVM = (vm, {flagToMain = false} = {}) => {
     vm.dimodScenes = runtime.dimodScenes = host;
     vm.dimodAssets = runtime.dimodAssets = assets;
     patchTargets();
+    patchAssetRefInput();
     patchHats(runtime, host);
     patchSerialization(vm, assets);
     installScenePrimitives(runtime, host);

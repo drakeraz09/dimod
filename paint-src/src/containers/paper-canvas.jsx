@@ -265,6 +265,11 @@ class PaperCanvas extends React.Component {
         const parser = new DOMParser();
         const svgDom = parser.parseFromString(svg, 'text/xml');
         adoptDocFromSvg(svgDom);
+        const skins = svgDom.querySelectorAll('[data-dimod-profile-skin]');
+        if (skins.length) {
+            skins.forEach(node => node.remove());
+            svg = new XMLSerializer().serializeToString(svgDom);
+        }
         const viewBox = svgDom.documentElement.attributes.viewBox ?
             svgDom.documentElement.attributes.viewBox.value.match(/\S+/g) : null;
         if (viewBox) {

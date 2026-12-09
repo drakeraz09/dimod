@@ -271,11 +271,7 @@ class DimodAnimationTab extends React.Component {
                     />
                 ) : (
                     <div className={styles.empty}>
-                        <div className={styles.emptyTitle}>{'No animations yet'}</div>
-                        <div>
-                            {'Animate this sprite\'s costumes with keyframes, ' +
-                                'then play them with the Animation blocks.'}
-                        </div>
+                        <div>{'No animations yet... they play with the Animation blocks'}</div>
                         <button className={styles.emptyButton} onClick={this.handleNew}>
                             {'New Animation'}
                         </button>
@@ -289,7 +285,7 @@ class DimodAnimationTab extends React.Component {
         if (!sprite || !this.host) {
             return (
                 <div className={styles.empty}>
-                    {'Animations belong to sprites. Pick a sprite to see its animations.'}
+                    {'Animations belong to sprites... pick one'}
                 </div>
             );
         }

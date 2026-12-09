@@ -26,6 +26,9 @@ import {
     captureProjectFiles,
     captureProjectFilesSync,
     jsonPatchFor,
+    jsonCrcsOfText,
+    jsonOfText,
+    parsedProjectJson,
     buildJsonDiff,
     manifestFor,
     manifestsEqual,
@@ -49,7 +52,8 @@ const LOOK = {
     unsaved: {color: '#f0ad4e', label: 'Unsaved'},
     retrying: {color: '#e67e22', label: 'Retrying', pulse: true},
     conflict: {color: '#e74c3c', label: 'Resolving'},
-    offline: {color: '#95a5a6', label: 'Offline, will save when back'}
+    offline: {color: '#95a5a6', label: 'Offline, will save when back'},
+    blocked: {color: '#e74c3c', label: 'Not saving'}
 };
 class DimodSavePill extends React.Component {
     constructor (props) {
@@ -74,9 +78,10 @@ class DimodSavePill extends React.Component {
         else if (health === 'retrying') key = 'retrying';
         else if (health === 'conflict') key = 'conflict';
         else if (health === 'offline') key = 'offline';
+        else if (health === 'blocked') key = 'blocked';
         else if (unsaved > 0) key = 'unsaved';
         const look = LOOK[key];
-        const label = key === 'unsaved' || key === 'retrying' ?
+        const label = key === 'unsaved' || key === 'retrying' || key === 'blocked' ?
             `${look.label} (${unsaved} edit${unsaved === 1 ? '' : 's'})` : look.label;
         const info = this.props.buildInfo;
         return (
@@ -163,7 +168,7 @@ class DimodHistoryPreview extends React.Component {
         const box = {padding: '6px 10px', margin: '0 0 8px 24px', borderLeft: '3px solid #ff8c1a', fontSize: 12};
         if (error) return <div style={box}>{`Couldn't load a preview: ${error}`}</div>;
         if (!diff) return <div style={box}>{'Comparing with the current save…'}</div>;
-        if (diff.sprites.length === 0) return <div style={box}>{'Identical to the current save.'}</div>;
+        if (diff.sprites.length === 0) return <div style={box}>{'Same as the current save'}</div>;
         return (
             <div style={box}>
                 <div style={{opacity: 0.7, marginBottom: 4}}>
@@ -212,7 +217,6 @@ DimodHistoryPreview.propTypes = {
 };
 const API_BASE = process.env.DIMOD_API_BASE;
 const buttonClass = (...extra) => classNames(styles.menuBarButton, shareButtonStyles.shareButton, ...extra);
-const collabDot = {display: 'inline-block', width: 8, height: 8, borderRadius: '50%', flexShrink: 0};
 const collabAvatarStack = {
     display: 'flex',
     alignItems: 'center',
@@ -235,10 +239,13 @@ const collabAvatarDot = {
 };
 const avatarSrc = u => u.avatarUrl || getDefaultPfp(u.username || '');
 const avatarFail = u => e => { const d = getDefaultPfp(u.username || ''); if (e.currentTarget.src !== d) e.currentTarget.src = d; };
-const membersModalRow = {display: 'flex', alignItems: 'center', gap: '.5rem', padding: '.35rem 0'};
+const membersModalRow = {display: 'flex', alignItems: 'center', gap: '.5rem', padding: '.35rem 0', minWidth: 0};
+const peopleHead = {fontWeight: 700, fontSize: '.8rem', opacity: 0.75, margin: '.5rem 0 .15rem'};
+const peopleField = {flex: 1, minWidth: 0, height: '2rem', padding: '0 .5rem', border: '1px solid var(--ui-black-transparent, #0003)', borderRadius: '.375rem', background: 'var(--ui-secondary, #fff)', color: 'var(--text-primary, inherit)', font: 'inherit', boxSizing: 'border-box'};
+const peopleBtn = {flex: 'none', padding: '.35rem .6rem', fontSize: '.8rem', borderRadius: '.375rem', border: '1px solid var(--ui-black-transparent, #0003)', background: 'var(--ui-secondary, #fff)', color: 'var(--text-primary, inherit)', cursor: 'pointer'};
 const membersModalAvatar = {
     width: 28, height: 28, borderRadius: '50%', flexShrink: 0,
-    borderWidth: 2, borderStyle: 'solid', boxSizing: 'border-box', objectFit: 'cover', background: '#222'
+    borderWidth: 2, borderStyle: 'solid', boxSizing: 'border-box', objectFit: 'cover', background: 'var(--ui-tertiary, #ccc)'
 };
 const collabToggleRow = {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem',
@@ -320,6 +327,9 @@ const decodeMyToken = () => {
 };
 const getMyUsername = () => decodeMyToken().username || null;
 const JOIN_CHECK_DELAY_MS = 5000;
+const CATCH_UP_DELAY_MS = 8000;
+const REJOIN_RESYNC_GAP_MS = 45000;
+const BUILD_CHECK_MS = 5 * 60 * 1000;
 const getMyUserId = () => decodeMyToken().userId || null;
 const isCollabDisabled = () => localStorage.getItem('dimod-collab-disabled') === '1';
 const toggleCollabDisabled = () => {
@@ -329,15 +339,15 @@ const toggleCollabDisabled = () => {
 const isAutosaveOff = () => {
     try { return localStorage.getItem('dimod-autosave-off') === '1'; } catch (e) { return false; }
 };
-const COLLAB_STATUS_INFO = {
-    disabled: {color: '#8b949e', label: 'Collab off', pulse: false},
-    connecting: {color: '#f0ad4e', label: 'Connecting…', pulse: true},
-    reconnecting: {color: '#f0ad4e', label: 'Reconnecting…', pulse: true},
-    connected: {color: '#3fb950', label: 'Live', pulse: false},
-    forbidden: {color: '#e5534b', label: "Can't collaborate here", pulse: false},
-    error: {color: '#e5534b', label: 'Collab offline', pulse: false},
-    'rate-limited': {color: '#f0ad4e', label: 'Slowing down…', pulse: true},
-    'room-full': {color: '#f0ad4e', label: 'Room is full... waiting for a spot…', pulse: true}
+const COLLAB_LABELS = {
+    disabled: 'Collab off',
+    connecting: 'Connecting…',
+    reconnecting: 'Reconnecting…',
+    connected: 'People',
+    forbidden: "Can't collab here",
+    error: 'Collab offline',
+    'rate-limited': 'Slowing down…',
+    'room-full': "Room's full, waiting…"
 };
 class DimodToolbar extends React.Component {
     constructor (props) {
@@ -413,9 +423,16 @@ class DimodToolbar extends React.Component {
         this.handleDeleteSnapshot = this.handleDeleteSnapshot.bind(this);
         this.handleBulkDelete = this.handleBulkDelete.bind(this);
         this.checkJoinFreshness = this.checkJoinFreshness.bind(this);
+        this.handleRejoined = this.handleRejoined.bind(this);
+        this.checkBuild = this.checkBuild.bind(this);
+        this.handleReloadWanted = this.handleReloadWanted.bind(this);
+        this.handleTooOld = this.handleTooOld.bind(this);
+        this.handleStorage = this.handleStorage.bind(this);
         this._knownUserIds = new Set();
         this._lastSavedManifest = null;
         this._jcrcs = null;
+        this._mine = null;
+        this._mineJson = null;
         this._lastSavedRevision = null;
         this._lastSavedSize = null;
         this._autoSaveInFlight = false;
@@ -424,11 +441,16 @@ class DimodToolbar extends React.Component {
         window.addEventListener('beforeunload', this.handleBeforeUnload);
         window.addEventListener('pagehide', this.handlePageHide);
         window.addEventListener('online', this.handleOnline);
+        window.addEventListener('storage', this.handleStorage);
         document.addEventListener('visibilitychange', this.handlePageHide);
         window.addEventListener('dimod:toolbar-action', this.handleToolbarAction);
         document.addEventListener('mousedown', this.handleMoreOutside);
         document.addEventListener('keydown', this.handleMoreOutside);
         this.loadBuildInfo();
+        window.addEventListener('dimod:collab-rejoined', this.handleRejoined);
+        window.addEventListener('dimod:reload-wanted', this.handleReloadWanted);
+        window.addEventListener('dimod:editor-too-old', this.handleTooOld);
+        this._buildTimer = setInterval(this.checkBuild, BUILD_CHECK_MS);
         this._draftTimer = setInterval(() => this.writeUnsavedDraft(), DRAFT_INTERVAL_MS);
         setTimeout(() => this.checkForLeftoverDraft(), 8000);
         setTimeout(() => this.touchRecent({opened: true}), 3000);
@@ -440,11 +462,19 @@ class DimodToolbar extends React.Component {
         window.removeEventListener('beforeunload', this.handleBeforeUnload);
         window.removeEventListener('pagehide', this.handlePageHide);
         window.removeEventListener('online', this.handleOnline);
+        window.removeEventListener('storage', this.handleStorage);
         document.removeEventListener('visibilitychange', this.handlePageHide);
         window.removeEventListener('dimod:toolbar-action', this.handleToolbarAction);
         document.removeEventListener('mousedown', this.handleMoreOutside);
         document.removeEventListener('keydown', this.handleMoreOutside);
         clearInterval(this._draftTimer);
+        clearInterval(this._buildTimer);
+        clearTimeout(this._catchUpTimeout);
+        clearTimeout(this._syncRetryTimeout);
+        clearTimeout(this._aloneCheckTimeout);
+        window.removeEventListener('dimod:collab-rejoined', this.handleRejoined);
+        window.removeEventListener('dimod:reload-wanted', this.handleReloadWanted);
+        window.removeEventListener('dimod:editor-too-old', this.handleTooOld);
         window.removeEventListener('dimod:collab-ready', this.attachCollabListeners);
         window.removeEventListener('dimod:vm-ready', this.attachVmListener);
         if (this._collab) {
@@ -458,6 +488,7 @@ class DimodToolbar extends React.Component {
         clearTimeout(this._autoSaveMaxTimeout);
         clearTimeout(this._onwardSaveTimeout);
         clearTimeout(this._autoSaveRetryTimeout);
+        clearTimeout(this._blockProbeTimeout);
         clearTimeout(this._joinCheckTimeout);
         clearTimeout(this._collabStatusDebounce);
         clearTimeout(this._cacheStoreTimeout);
@@ -468,6 +499,7 @@ class DimodToolbar extends React.Component {
         fetch(`${API_BASE}/projects/${projectId}/source`, {headers: authHeaders(), cache: 'no-store'})
             .then(res => {
                 if (res.status === 404) this._revisionKnown = true;
+                if (res.status === 401 || res.status === 403) this._blocked = res.status;
                 return res.ok ? res.json() : null;
             })
             .then(data => {
@@ -521,7 +553,10 @@ class DimodToolbar extends React.Component {
             history: this.handleOpenHistoryModal,
             templates: this.handleOpenTemplates,
             outside: this.handleGoOutside,
-            autosave: this.handleToggleAutosave
+            autosave: this.handleToggleAutosave,
+            people: this.handleOpenMembersModal,
+            copy: () => !busy && this.handleSaveNewClick(),
+            details: () => this.setState({detailsOpen: true})
         }[e.detail];
         if (act) act();
     }
@@ -639,12 +674,12 @@ class DimodToolbar extends React.Component {
     handleOpenTemplates () {
         this.setState({templatesOpen: true, templateError: ''});
         fetch(`${API_BASE}/examples`)
-            .then(res => res.json())
+            .then(res => (res.ok ? res.json() : Promise.reject(new Error('failed'))))
             .then(list => this.setState({templates: Array.isArray(list) ? list : []}))
             .catch(() => this.setState({templates: [], templateError: 'Could not load templates'}));
     }
     async handleApplyTemplate (t) {
-        const agreed = await askConfirm('Your current draft is kept in History.', {
+        const agreed = await askConfirm('Your current draft stays in History.', {
             title: `Start over from "${t.name}"?`, ok: 'Start over'
         });
         if (!agreed) return;
@@ -673,7 +708,7 @@ class DimodToolbar extends React.Component {
                 <Box className={promptStyles.body}>
                     {templateError ? <div style={{color: '#d33', marginBottom: '.5rem'}}>{templateError}</div> : null}
                     {templates === null ? 'Loading…' : null}
-                    {templates && !templates.length ? 'No templates yet.' : null}
+                    {templates && !templates.length ? 'No templates yet' : null}
                     <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(10rem, 1fr))', gap: '.6rem', maxHeight: '60vh', overflowY: 'auto'}}>
                         {(templates || []).map(t => (
                             <button
@@ -700,7 +735,8 @@ class DimodToolbar extends React.Component {
         );
     }
     handleOpenHistoryModal () {
-        this.setState({historyModalOpen: true, historyEntries: null, historyError: null, historyTab: 'manual', selectedIds: []});
+        this.setState({historyModalOpen: true, historyEntries: null, historyError: null, historyTab: 'manual', selectedIds: [],
+            previewId: null, renamingId: null, renamingText: ''});
         fetch(`${API_BASE}/projects/${getParam('p')}/source/history`, {headers: authHeaders()})
             .then(res => {
                 if (!res.ok) throw new Error('Failed to load history');
@@ -716,7 +752,7 @@ class DimodToolbar extends React.Component {
     }
     handleDownloadSnapshot (snapshotId) {
         if (this.state.downloadingId) return;
-        this.setState({downloadingId: snapshotId});
+        this.setState({downloadingId: snapshotId, historyError: null});
         fetch(`${API_BASE}/projects/${getParam('p')}/source/history/${snapshotId}/access`, {headers: authHeaders()})
             .then(res => {
                 if (!res.ok) throw new Error('Download failed');
@@ -734,11 +770,12 @@ class DimodToolbar extends React.Component {
             .catch(() => { this.setState({downloadingId: null, historyError: 'Download failed... try again'}); });
     }
     async handleRestoreSnapshot (snapshotId) {
-        const agreed = await askConfirm('Your current draft will be kept in history too.', {
+        const agreed = await askConfirm('Your current draft stays in History.', {
             title: 'Restore this version?', ok: 'Restore'
         });
         if (!agreed) return;
-        this.setState({restoringId: snapshotId});
+        if (this.state.restoringId) return;
+        this.setState({restoringId: snapshotId, historyError: null});
         fetch(`${API_BASE}/projects/${getParam('p')}/source/history/${snapshotId}/restore`, {
             method: 'POST',
             headers: authHeaders()
@@ -753,6 +790,7 @@ class DimodToolbar extends React.Component {
     saveQueryString ({label, isAuto, isDiff, isJp, baseRevision}) {
         const qs = new URLSearchParams();
         qs.set('jpok', '1');
+        qs.set('cv', '4');
         if (isJp) qs.set('jp', '1');
         if (label) qs.set('label', label);
         if (isAuto) qs.set('auto', '1');
@@ -764,7 +802,7 @@ class DimodToolbar extends React.Component {
         const projectId = getParam('p');
         const headers = {...authHeaders()};
         const begin = await fetch(`${API_BASE}/projects/${projectId}/source/chunked`, {method: 'POST', headers});
-        if (!begin.ok) throw new Error('save failed');
+        if (!begin.ok) throw Object.assign(new Error('save failed'), {status: begin.status});
         const {uploadId, chunkSize} = await begin.json();
         const size = Math.min(chunkSize || MAX_EDGE_UPLOAD_BYTES, MAX_EDGE_UPLOAD_BYTES);
         const chunks = Math.ceil(blob.size / size);
@@ -774,7 +812,7 @@ class DimodToolbar extends React.Component {
                 `${API_BASE}/projects/${projectId}/source/chunked/${uploadId}/${i}`,
                 {method: 'PUT', headers: {...headers, 'Content-Type': 'application/octet-stream'}, body: part}
             );
-            if (!res.ok) throw new Error('save failed');
+            if (!res.ok) throw Object.assign(new Error('save failed'), {status: res.status});
             if (onProgress) onProgress(Math.round(((i + 1) / chunks) * 95));
         }
         const query = this.saveQueryString(options);
@@ -784,11 +822,12 @@ class DimodToolbar extends React.Component {
         );
         const body = await done.json().catch(() => null);
         if (!done.ok) {
-            const err = new Error('save failed');
+            const err = Object.assign(new Error('save failed'), {status: done.status});
             if (done.status === 422 && body && body.code === 'invalid-project') err.invalidProject = true;
             else if (options.isDiff && (done.status === 422 || done.status === 400)) err.diffApplyFailed = true;
             if (done.status === 422 && body && body.code === 'missing-assets') err.missingAssets = body.missing;
             if (done.status === 409 && body && body.code === 'revision-conflict') err.revisionConflict = true;
+            if (done.status === 409 && body && body.outdated) err.outdated = true;
             err.body = body;
             throw err;
         }
@@ -814,12 +853,13 @@ class DimodToolbar extends React.Component {
                 try { body = JSON.parse(xhr.responseText); } catch (e) {
                 }
                 if (xhr.status >= 200 && xhr.status < 300) { resolve(body || {}); return; }
-                const err = new Error('save failed');
+                const err = Object.assign(new Error('save failed'), {status: xhr.status});
                 if (xhr.status === 422 && body && body.code === 'invalid-project') {
                     err.invalidProject = true;
                 } else if (isDiff && (xhr.status === 422 || xhr.status === 400)) { err.diffApplyFailed = true; }
                 if (xhr.status === 422 && body && body.code === 'missing-assets') err.missingAssets = body.missing;
                 if (xhr.status === 409 && body && body.code === 'revision-conflict') { err.revisionConflict = true; }
+                if (xhr.status === 409 && body && body.outdated) err.outdated = true;
                 err.body = body;
                 reject(err);
             };
@@ -849,7 +889,8 @@ class DimodToolbar extends React.Component {
             return SAVE_DEFERRED;
         }
         const missingAssets = missingReferencedAssets(files);
-        const canDiff = base && Number.isInteger(this._lastSavedRevision);
+        const canMerge = !!this._mine && !!this._mineJson && this._revisionKnown && Number.isInteger(this._lastSavedRevision);
+        const canDiff = canMerge || (base && Number.isInteger(this._lastSavedRevision));
         if (missingAssets.length) {
             log.warn(
                 `${missingAssets.length} asset(s) referenced by this project could not be read and would be ` +
@@ -868,14 +909,15 @@ class DimodToolbar extends React.Component {
             }
         }
         const fullWouldBeOversized = totalSize(files) > MAX_EDGE_UPLOAD_BYTES;
-        const jp = canDiff && this._jcrcs ? jsonPatchFor(files, this._jcrcs) : null;
+        const jp = canMerge ? jsonPatchFor(files, this._mine, this._jcrcs, this._mineJson) : null;
         let diffBlob = null;
         if (jp) {
-            const changed = Object.keys(manifest).filter(f => f !== 'project.json' && manifest[f] !== base[f]);
-            const removed = Object.keys(base).filter(f => !(f in manifest) && !missingAssets.includes(f));
+            const had = base || {};
+            const changed = Object.keys(manifest).filter(f => f !== 'project.json' && manifest[f] !== had[f]);
+            const removed = Object.keys(had).filter(f => !(f in manifest) && !missingAssets.includes(f));
             if (isAuto && jp.empty && !changed.length && !removed.length) { this._lastSavedManifest = manifest; return; }
             diffBlob = buildJsonDiff(files, jp.patch, changed, removed);
-        } else if (canDiff) {
+        } else if (canDiff && base) {
             diffBlob = buildSaveDiff(files, manifest, base, {allowEmpty: !isAuto, force: fullWouldBeOversized || missingAssets.length > 0});
         }
         let result;
@@ -887,29 +929,34 @@ class DimodToolbar extends React.Component {
             );
         } catch (err) {
             const b = err.body || {};
-            if (err.revisionConflict && tries < 3 && (b.jcrcs || (b.retry && jp))) {
-                if (b.jcrcs) { this._jcrcs = b.jcrcs; this._lastSavedRevision = b.revision; }
+            if (err.outdated) {
+                this.handleTooOld();
+                if (isAuto) { this._lastDeferReason = 'conflict'; return SAVE_DEFERRED; }
+                throw err;
+            }
+            if (err.revisionConflict && jp && tries < 4 && (b.jcrcs || b.retry)) {
+                if (b.jcrcs) this._jcrcs = b.jcrcs;
                 await new Promise(ok => setTimeout(ok, 300 * (tries + 1)));
                 return this.saveSource(onProgress, {label, isAuto, tries: tries + 1});
             }
-            if (err.missingAssets && tries < 3 && err.missingAssets.some(f => f in files)) {
-                const m = {...base};
+            if (err.missingAssets && tries < 4 && err.missingAssets.some(f => f in files)) {
+                const m = {...(base || {})};
                 for (const f of err.missingAssets) delete m[f];
                 this._lastSavedManifest = m;
                 return this.saveSource(onProgress, {label, isAuto, tries: tries + 1});
             }
             if (err.offline) throw err;
-            this._jcrcs = null;
-            if (err.revisionConflict && isAuto) {
-                this._lastSavedManifest = null;
-                this.fetchCurrentRevision();
+            if (isAuto && (err.revisionConflict || (jp && err.diffApplyFailed))) {
+                if (err.diffApplyFailed) this._lastSavedManifest = null;
                 this._lastDeferReason = 'conflict';
                 return SAVE_DEFERRED;
             }
             if (!err.revisionConflict && !err.diffApplyFailed) throw err;
             this._lastSavedManifest = null;
-            if (missingAssets.length) { this.fetchCurrentRevision(); throw err; }
-            result = await this.uploadSource(zipFiles(files), {label, isAuto, isDiff: false}, onProgress);
+            if (missingAssets.length) throw err;
+            // A full upload is merged onto the stored copy as a union on the server, so it can't
+            // remove anyone's work: no need to ask before sending it.
+            result = await this.uploadSource(zipFiles(files), {label, isAuto, isDiff: false, baseRevision: this._lastSavedRevision}, onProgress);
         }
         const preserved = {};
         if (diffBlob && base) {
@@ -919,11 +966,152 @@ class DimodToolbar extends React.Component {
         }
         this._lastSavedManifest = Object.keys(preserved).length ? {...manifest, ...preserved} : manifest;
         this._jcrcs = result.jcrcs || null;
+        this._mine = jp ? jp.crcs : jsonCrcsOfText(files['project.json']);
+        this._mineJson = jp ? jp.obj : parsedProjectJson(files);
+        this.noteMerged(result);
+        const inSync = this.noteServerKeys(result.jcrcs, this._mine);
         if (Number.isInteger(result.size)) this._lastSavedSize = result.size;
         if (Number.isInteger(result.revision)) {
             this._lastSavedRevision = result.revision;
-            if (!missingAssets.length) { this.scheduleCacheStore(projectId, result.revision, files, manifest); }
+            if (!missingAssets.length && inSync) { this.scheduleCacheStore(projectId, result.revision, files, manifest); }
         }
+    }
+    // The server merged this save with collaborators' work this tab never received live.
+    // Nothing is lost either way; this pulls the merged copy in once the person has stopped
+    // editing for a moment (syncWithServer waits for that), so what they see catches up.
+    noteMerged (result) {
+        if (result && result.merged && result.merged.copies > 0) window.dispatchEvent(new Event('dimod:conflicts-changed'));
+        const stale = result && Array.isArray(result.stale) ? result.stale : [];
+        if (!stale.length) return;
+        const key = stale.slice().sort().join('|');
+        if (key === this._lastStaleKey && Date.now() - (this._lastStaleAt || 0) < 120000) return;
+        this._lastStaleKey = key;
+        this._lastStaleAt = Date.now();
+        log.info(`save merged with work this tab hadn't received: ${stale.slice(0, 5).join(', ')}`);
+        clearTimeout(this._mergedSyncTimeout);
+        this._mergedSyncTimeout = setTimeout(() => {
+            this._rejoinBehind = true;
+            this._syncTries = 0;
+            this.syncWithServer('rejoin');
+        }, CATCH_UP_DELAY_MS);
+    }
+    noteServerKeys (srv, mine) {
+        this._extraKeys = [];
+        if (!srv || !mine) return false;
+        const extra = Object.keys(srv).filter(k => !(k in mine));
+        this._extraKeys = extra.filter(k => k.startsWith('t:'));
+        if (this._extraKeys.length) {
+            clearTimeout(this._catchUpTimeout);
+            this._catchUpTimeout = setTimeout(() => this.syncWithServer('missing'), CATCH_UP_DELAY_MS);
+        }
+        return !extra.length && Object.keys(mine).every(k => srv[k] === mine[k]);
+    }
+    missingTargets () {
+        const vm = window.vm;
+        if (!vm || !this._extraKeys || !this._extraKeys.length) return [];
+        const have = new Set(vm.runtime.targets.filter(t => t.isOriginal).map(t => `t:${t.getName()}`));
+        return this._extraKeys.filter(k => !have.has(k));
+    }
+    async syncWithServer (why) {
+        const projectId = getParam('p');
+        const vm = window.vm;
+        if (!projectId || !vm || !vm.__dimodProjectFullyLoaded || this._blocked) return;
+        const later = slow => {
+            this._syncTries = (this._syncTries || 0) + 1;
+            clearTimeout(this._syncRetryTimeout);
+            const wait = slow ? Math.min(300000, 5000 * (2 ** this._syncTries)) * (0.75 + (Math.random() / 2)) : 5000;
+            if (this._syncTries < 40) this._syncRetryTimeout = setTimeout(() => this.syncWithServer(why), wait);
+        };
+        if (why === 'missing' && !this.missingTargets().length) return;
+        const running = !!(window.dimodConverge && window.dimodConverge.running);
+        if (this._syncing || this._autoSaveInFlight || running || this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy') { later(); return; }
+        this._syncing = true;
+        try {
+            // Saving first bumps _lastSavedRevision to this tab's own save, which made the
+            // "is the server ahead of me" check below always say no: a tab that came back
+            // with unsaved edits never fetched what the others saved while it was gone, and
+            // its next edit to one of those sprites overwrote their work. So look first.
+            let wasBehind = false;
+            if (why !== 'missing' && hasUnsavedLocalEdits() && Number.isInteger(this._lastSavedRevision)) {
+                const pre = await fetch(`${API_BASE}/projects/${projectId}/source`, {headers: authHeaders(), cache: 'no-store'});
+                if (this.blockOn(pre.status)) return;
+                const preData = pre.ok ? await pre.json() : null;
+                wasBehind = !!preData && Number.isInteger(preData.revision) && preData.revision !== this._lastSavedRevision;
+            }
+            if (wasBehind) this._rejoinBehind = true;
+            if (hasUnsavedLocalEdits()) await this.performSave({isAuto: true, label: this.state.collabUsers.length > 0 ? 'Onward save' : undefined});
+            if (hasUnsavedLocalEdits() || Date.now() - getLastLocalEditAt() < 4000) { later(); return; }
+            const seq0 = getLocalEditSeq();
+            const res = await fetch(`${API_BASE}/projects/${projectId}/source`, {headers: authHeaders(), cache: 'no-store'});
+            if (this.blockOn(res.status)) return;
+            const data = res.ok ? await res.json() : null;
+            if (!data || !Number.isInteger(data.revision)) { later(true); return; }
+            if (getLocalEditSeq() !== seq0) { later(); return; }
+            const key = why === 'missing' ? `m:${this.missingTargets().sort().join()}` : `r:${data.revision}`;
+            const behind = why === 'missing' ? this.missingTargets().length > 0 :
+                (data.revision !== this._lastSavedRevision || !!this._rejoinBehind);
+            this._syncTries = 0;
+            if (why !== 'missing') this._rejoinBehind = false;
+            if (!behind || key === this._lastSyncKey) return;
+            this._lastSyncKey = key;
+            this._extraKeys = [];
+            window.dispatchEvent(new CustomEvent('dimod:system-message', {
+                detail: {text: why === 'missing' ? 'This tab was missing some sprites... grabbing the saved copy' : 'You dropped out for a bit... catching up on what you missed'}
+            }));
+            window.dispatchEvent(new CustomEvent('dimod:project-resync-needed'));
+        } catch (e) { later(true); } finally { this._syncing = false; }
+    }
+    handleRejoined (e) {
+        const gap = (e && e.detail && e.detail.gapMs) || 0;
+        this.checkBuild();
+        if (gap >= REJOIN_RESYNC_GAP_MS) { this._syncTries = 0; this.syncWithServer('rejoin'); return; }
+        if (gap < 3000) return;
+        clearTimeout(this._aloneCheckTimeout);
+        this._aloneCheckTimeout = setTimeout(() => {
+            if (window.dimodCollab && window.dimodCollab.peerCount) return;
+            this._syncTries = 0;
+            this.syncWithServer('rejoin');
+        }, 6000);
+    }
+    checkBuild () {
+        if (this._outdated) { this.reloadIfIdle(); return; }
+        fetch('build-info.json', {cache: 'no-store'})
+            .then(r => (r.ok ? r.json() : null))
+            .then(info => {
+                const mine = this._bootBuild;
+                if (!info || !mine || typeof info.studio !== 'string') return;
+                if (info.studio === mine.studio && info.paint === mine.paint) return;
+                this._outdated = `${info.studio}/${info.paint}`;
+                window.dimodOutdated = true;
+                window.dispatchEvent(new CustomEvent('dimod:collab-desync', {
+                    detail: {reason: 'outdated', text: 'The editor got updated... reload this tab when you\'re at a good spot'}
+                }));
+                this.reloadIfIdle();
+            })
+            .catch(() => {});
+    }
+    reloadIfIdle () {
+        if (!this._outdated || !document.hidden || hasUnsavedLocalEdits() || this._autoSaveInFlight) return;
+        if (this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy') return;
+        if (window.dimodConverge && window.dimodConverge.running) return;
+        if (Date.now() - getLastLocalEditAt() < 60000) return;
+        try {
+            if (sessionStorage.getItem('dimod-build-reload') === this._outdated) return;
+            sessionStorage.setItem('dimod-build-reload', this._outdated);
+        } catch (err) { return; }
+        location.reload();
+    }
+    handleTooOld () {
+        this._outdated = this._outdated || 'too-old';
+        window.dimodOutdated = true;
+        window.dispatchEvent(new CustomEvent('dimod:collab-desync', {
+            detail: {reason: 'outdated', force: true, text: 'This editor is too old to save or collab anymore... reload the tab to keep going'}
+        }));
+    }
+    handleReloadWanted () {
+        this._reloadWhenSaved = true;
+        if (!hasUnsavedLocalEdits() || this._outdated === 'too-old') { location.reload(); return; }
+        if (!this._autoSaveInFlight) this.performSave({isAuto: true});
     }
     adoptLoadedBaseline () {
         const loaded = window.dimodLoadedSource;
@@ -931,6 +1119,9 @@ class DimodToolbar extends React.Component {
         this._adoptedLoadSeq = loaded.seq;
         this._lastSavedManifest = loaded.manifest;
         this._jcrcs = null;
+        const lb = window.dimodLoadBase;
+        this._mine = lb && lb.json ? jsonCrcsOfText(lb.json) : null;
+        this._mineJson = lb && lb.json ? jsonOfText(lb.json) : null;
         this._lastSavedRevision = loaded.revision;
         this._revisionKnown = true;
     }
@@ -940,33 +1131,92 @@ class DimodToolbar extends React.Component {
     }
     scheduleAutoSaveRetry () {
         if (!hasUnsavedLocalEdits()) return;
-        if ((this._autoSaveRetries || 0) >= 8 && navigator.onLine !== false) return;
         this._autoSaveRetries = (this._autoSaveRetries || 0) + 1;
-        const delay = Math.min(60000, 5000 * Math.pow(2, this._autoSaveRetries - 1));
+        const delay = Math.min(300000, 5000 * (2 ** (this._autoSaveRetries - 1))) * (0.75 + (Math.random() / 2));
+        this._backoffUntil = Date.now() + delay - 1000;
         clearTimeout(this._autoSaveRetryTimeout);
         this._autoSaveRetryTimeout = setTimeout(() => {
             if (this.state.collabUsers.length > 0) this.handleOnwardSave();
             else this.handleAutoSave();
         }, delay);
     }
+    blockOn (status, loud) {
+        if (status !== 401 && status !== 403 && status !== 404) return false;
+        if (loud) this._blockNoted = null;
+        this.blockSaves(status);
+        return true;
+    }
+    blockSaves (status) {
+        this._blocked = status;
+        clearTimeout(this._autoSaveTimeout);
+        clearTimeout(this._autoSaveMaxTimeout);
+        this._autoSaveMaxTimeout = null;
+        clearTimeout(this._onwardSaveTimeout);
+        clearTimeout(this._autoSaveRetryTimeout);
+        clearTimeout(this._blockProbeTimeout);
+        setSaveHealth('blocked');
+        if (status !== 401) {
+            this._blockProbes = (this._blockProbes || 0) + 1;
+            this._blockProbeTimeout = setTimeout(() => {
+                if (this._blocked !== status) return;
+                if (!hasUnsavedLocalEdits()) { this.blockSaves(status); return; }
+                this._blocked = null;
+                this._backoffUntil = 0;
+                if (this.state.collabUsers.length > 0) this.handleOnwardSave();
+                else this.handleAutoSave();
+            }, Math.min(300000, 30000 * (2 ** (this._blockProbes - 1))) * (0.75 + (Math.random() / 2)));
+        }
+        if (this._blockNoted === status) return;
+        this._blockNoted = status;
+        this.writeUnsavedDraft();
+        window.dispatchEvent(new CustomEvent('dimod:collab-desync', {detail: status === 401 ? {
+            reason: 'login',
+            text: "You're logged out so nothing's saving... log in (it opens a new tab) and saving picks right back up, your edits stay here"
+        } : {
+            reason: 'no-access',
+            text: status === 403 ?
+                "You don't have edit access to this project anymore so nothing's saving... your edits are still in this tab, Save a copy keeps them" :
+                "This project is gone from the server so nothing's saving... your edits are still in this tab, Save a copy keeps them"
+        }}));
+    }
+    unblockSaves () {
+        if (!this._blocked && !this._blockNoted) return;
+        this._blocked = null;
+        this._blockNoted = null;
+        this._blockProbes = 0;
+        clearTimeout(this._blockProbeTimeout);
+        setSaveHealth('ok');
+        window.dispatchEvent(new CustomEvent('dimod:collab-desync', {detail: {clear: ['login', 'no-access']}}));
+    }
+    handleStorage (e) {
+        if (e.key !== 'token' || !e.newValue || (!this._blocked && !this._blockNoted)) return;
+        this.unblockSaves();
+        this.handleOnline();
+    }
     async performSave ({isAuto = false, label = null} = {}) {
         if (isAuto) {
+            if (this._blocked) { if (this._blockNoted !== this._blocked) this.blockSaves(this._blocked); return; }
+            if (Date.now() < (this._backoffUntil || 0)) return;
             this._autoSaveInFlight = true;
             const seqAtStart = getLocalEditSeq();
             let saved = false;
+            let failed = null;
             this._lastDeferReason = null;
             setSaveHealth('saving');
             try {
                 const outcome = await this.saveSource(null, {label, isAuto: true});
                 saved = outcome !== SAVE_DEFERRED;
-                if (saved) { markSavedThrough(seqAtStart); this._autoSaveRetries = 0; this.props.onProjectUnchanged(); }
-            } catch (err) { if (err && err.offline) this._lastDeferReason = 'offline'; } finally { this._autoSaveInFlight = false; }
+                if (saved) { markSavedThrough(seqAtStart); this._autoSaveRetries = 0; this._backoffUntil = 0; this.props.onProjectUnchanged(); }
+            } catch (err) {
+                if (err && err.offline) this._lastDeferReason = 'offline';
+                failed = err && err.status;
+            } finally { this._autoSaveInFlight = false; }
             if (saved) {
+                this.unblockSaves();
                 setSaveHealth('ok');
                 if (!hasUnsavedLocalEdits()) this.onFullySaved();
                 this.reloadIntoNewProject();
-            }
-            else {
+            } else if (!this.blockOn(failed)) {
                 const off = this._lastDeferReason === 'offline' || (typeof navigator !== 'undefined' && navigator.onLine === false);
                 setSaveHealth(off ? 'offline' : this._lastDeferReason === 'conflict' ? 'conflict' : 'retrying');
                 this.scheduleAutoSaveRetry();
@@ -978,6 +1228,9 @@ class DimodToolbar extends React.Component {
             const seqAtStart = getLocalEditSeq();
             await this.saveSource(pct => this.setState({saveProgress: pct}), {label, isAuto});
             markSavedThrough(seqAtStart);
+            this.unblockSaves();
+            this._autoSaveRetries = 0;
+            this._backoffUntil = 0;
             setSaveHealth('ok');
             if (!hasUnsavedLocalEdits()) this.onFullySaved();
             this.setState({saveStatus: 'done'});
@@ -985,6 +1238,7 @@ class DimodToolbar extends React.Component {
             if (this.reloadIntoNewProject()) return;
             setTimeout(() => this.setState({saveStatus: 'idle', saveProgress: 0}), 1500);
         } catch (err) {
+            this.blockOn(err && err.status, true);
             this.setState({saveStatus: 'error'});
             setTimeout(() => this.setState({saveStatus: 'idle', saveProgress: 0}), 2500);
         }
@@ -1030,11 +1284,13 @@ class DimodToolbar extends React.Component {
         clearTimeout(this._onwardSaveTimeout);
         clearTimeout(this._autoSaveRetryTimeout);
         this._autoSaveRetries = 0;
+        this._backoffUntil = 0;
         this.handleAutoSave();
     }
     handleOnline () {
         if (!hasUnsavedLocalEdits()) return;
         this._autoSaveRetries = 0;
+        this._backoffUntil = 0;
         clearTimeout(this._autoSaveRetryTimeout);
         this._autoSaveRetryTimeout = setTimeout(() => {
             if (this.state.collabUsers.length > 0) this.handleOnwardSave();
@@ -1042,20 +1298,21 @@ class DimodToolbar extends React.Component {
         }, 500);
     }
     handlePageHide (e) {
-        if (e && e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
+        if (e && e.type === 'visibilitychange' && document.visibilityState !== 'hidden') { this.checkBuild(); return; }
+        if (this._outdated) setTimeout(() => this.reloadIfIdle(), 90000);
         if (window.dimodFlushPaint) window.dimodFlushPaint();
         const vm = window.vm;
         const projectId = getParam('p');
         if (!projectId || !vm || !vm.__dimodProjectFullyLoaded || !hasUnsavedLocalEdits()) return;
         const hiding = e && e.type === 'visibilitychange';
-        if ((hiding && this._autoSaveInFlight) || this.state.saveStatus === 'busy' || !this._jcrcs || !this._lastSavedManifest) return;
+        if (this._blocked || (hiding && this._autoSaveInFlight) || this.state.saveStatus === 'busy' || !this._jcrcs || !this._mine || !this._mineJson || !this._lastSavedManifest) return;
         if (this.state.autosaveOff && !this.state.collabUsers.length) return;
         try {
             if (unsaveableProjectReason(vm)) return;
             const files = captureProjectFilesSync(vm);
             const manifest = manifestFor(files);
             const base = this._lastSavedManifest;
-            const jp = jsonPatchFor(files, this._jcrcs);
+            const jp = jsonPatchFor(files, this._mine, this._jcrcs, this._mineJson);
             if (!jp) return;
             const changed = Object.keys(manifest).filter(f => f !== 'project.json' && manifest[f] !== base[f]);
             if (jp.empty && !changed.length) return;
@@ -1069,10 +1326,12 @@ class DimodToolbar extends React.Component {
             });
             if (hiding) {
                 this._autoSaveInFlight = true;
-                sent.then(res => (res.ok ? res.json() : null)).then(body => {
+                sent.then(res => (this.blockOn(res.status) || !res.ok ? null : res.json())).then(body => {
                     if (!body || !Number.isInteger(body.revision)) return;
                     this._lastSavedRevision = body.revision;
                     this._jcrcs = body.jcrcs || null;
+                    this._mine = jp.crcs;
+                    this._mineJson = jp.obj;
                     this._lastSavedManifest = {...base, ...manifest};
                     markSavedThrough(seq);
                     setSaveHealth('ok');
@@ -1139,6 +1398,7 @@ class DimodToolbar extends React.Component {
             .then(info => {
                 if (!info) return;
                 window.dimodBuildInfo = info;
+                if (!this._bootBuild) this._bootBuild = info;
                 log.info(`Dimod Studio build ${info.studio} / paint ${info.paint} @ ${info.builtAt}`);
                 this.setState({buildInfo: info});
             })
@@ -1247,11 +1507,10 @@ class DimodToolbar extends React.Component {
             <Modal id="dimodPlaytest" contentLabel="Playtest link" className={promptStyles.modalContent} onRequestClose={close}>
                 <Box className={promptStyles.body}>
                     <Box className={promptStyles.label}>
-                        {'Anyone with this link can play your latest save, without it being published. ' +
-                            'They see new saves when they reload. It lasts a week.'}
+                        {'Anyone with this link can play your latest save without you publishing it. It lasts a week.'}
                     </Box>
                     {playtestError ? <Box style={{color: '#d6334d', fontWeight: 'bold'}}>{playtestError}</Box> : null}
-                    {playtestOff ? <Box>{'The link is off. Nobody can use it now.'}</Box> : null}
+                    {playtestOff ? <Box>{'The link is off.'}</Box> : null}
                     {playtest ? (
                         <Box>
                             <input
@@ -1315,9 +1574,10 @@ class DimodToolbar extends React.Component {
         );
     }
     async handlePublishClick () {
-        if (this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy') return;
+        if (this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy' || this._publishChecking) return;
         let firstPublish = false;
         let allowRemix = null;
+        this._publishChecking = true;
         try {
             const res = await fetch(`${API_BASE}/projects/${getParam('p')}`, {headers: authHeaders()});
             if (res.ok) {
@@ -1327,6 +1587,7 @@ class DimodToolbar extends React.Component {
             }
         } catch (e) {
         }
+        this._publishChecking = false;
         if (firstPublish) { this.performFirstPublish(); return; }
         this.setState({saveNameModalOpen: true, saveNameInput: '', saveNameAction: 'publish',
             publishAllowRemix: allowRemix, publishAllowRemixWas: allowRemix});
@@ -1376,7 +1637,8 @@ class DimodToolbar extends React.Component {
                 this.setState(state => ({
                     renamingId: null,
                     renamingText: '',
-                    historyEntries: state.historyEntries.map(e => (e.id === snapshotId ? {...e, label: label || null} : e))
+                    historyEntries: state.historyEntries &&
+                        state.historyEntries.map(e => (e.id === snapshotId ? {...e, label: label || null} : e))
                 }));
             })
             .catch(() => this.setState({renamingId: null, historyError: 'Rename failed... try again'}));
@@ -1399,13 +1661,14 @@ class DimodToolbar extends React.Component {
     async handleDeleteSnapshot (snapshotId) {
         const agreed = await askConfirm("This can't be undone.", {title: 'Delete this save?', ok: 'Delete', danger: true});
         if (!agreed) return;
-        this.setState({deletingId: snapshotId});
+        if (this.state.deletingId) return;
+        this.setState({deletingId: snapshotId, historyError: null});
         fetch(`${API_BASE}/projects/${getParam('p')}/source/history/${snapshotId}`, {method: 'DELETE', headers: authHeaders()})
             .then(res => {
-                if (!res.ok) throw new Error('delete failed');
+                if (!res.ok && res.status !== 404) throw new Error('delete failed');
                 this.setState(state => ({
                     deletingId: null,
-                    historyEntries: state.historyEntries.filter(e => e.id !== snapshotId),
+                    historyEntries: state.historyEntries && state.historyEntries.filter(e => e.id !== snapshotId),
                     selectedIds: state.selectedIds.filter(id => id !== snapshotId)
                 }));
             })
@@ -1419,7 +1682,8 @@ class DimodToolbar extends React.Component {
             title: `Delete ${selectedIds.length} save${plural}?`, ok: 'Delete', danger: true
         });
         if (!agreed) return;
-        this.setState({bulkDeleting: true});
+        if (this.state.bulkDeleting) return;
+        this.setState({bulkDeleting: true, historyError: null});
         fetch(`${API_BASE}/projects/${getParam('p')}/source/history`, {
             method: 'DELETE',
             headers: {...authHeaders(), 'Content-Type': 'application/json'},
@@ -1430,7 +1694,7 @@ class DimodToolbar extends React.Component {
                 this.setState(state => ({
                     bulkDeleting: false,
                     selectedIds: [],
-                    historyEntries: state.historyEntries.filter(e => !selectedIds.includes(e.id))
+                    historyEntries: state.historyEntries && state.historyEntries.filter(e => !selectedIds.includes(e.id))
                 }));
             })
             .catch(() => this.setState({bulkDeleting: false, historyError: 'Delete failed... try again'}));
@@ -1524,6 +1788,7 @@ class DimodToolbar extends React.Component {
                     </Button>
                 </div>
                 {this.renderMore(anyBusy)}
+                {this.state.detailsOpen && <DimodDetailsWindow onRequestClose={() => this.setState({detailsOpen: false})} />}
             </React.Fragment>
         );
     }
@@ -1547,8 +1812,10 @@ class DimodToolbar extends React.Component {
         const items = [
             {id: 'playtest', label: 'Playtest', tip: 'A private link that plays your latest save, without publishing.', busy: anyBusy,
                 icon: ico('M6 4l10 6-10 6z')},
-            {id: 'history', label: 'History', tip: 'Earlier saves of this project', icon: ico('M3 10a7 7 0 1 0 2-5M3 3v4h4M10 6v4l3 2')},
-            {id: 'templates', label: 'Templates', tip: 'Start from or apply a template', icon: ico('M3 4h14v5H3zM3 12h6v4H3zM12 12h5v4h-5z')},
+            {id: 'history', label: 'History', icon: ico('M3 10a7 7 0 1 0 2-5M3 3v4h4M10 6v4l3 2')},
+            {id: 'templates', label: 'Templates', icon: ico('M3 4h14v5H3zM3 12h6v4H3zM12 12h5v4h-5z')},
+            {id: 'people', label: 'People', icon: ico('M7 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 17a5 5 0 0 1 10 0M14 4a3 3 0 0 1 0 5M15 12a4 4 0 0 1 3 4')},
+            {id: 'details', label: 'Details', tip: 'Name, description, thumbnail, tags and the rest', icon: ico('M4 3h12v14H4zM7 7h6M7 10h6M7 13h3')},
             {id: 'autosave', label: autosaveOff ? 'Autosave: off' : 'Autosave: on',
                 tip: autosaveOff ? 'Nothing saves until you press Save (it still does while others are in the project).' :
                     'Changes save by themselves a few seconds after you make them.',
@@ -1558,7 +1825,6 @@ class DimodToolbar extends React.Component {
             <div className={styles.menuBarItem} ref={this.setMoreRoot} style={{position: 'relative'}}>
                 <Button
                     className={buttonClass({[shareButtonStyles.disabled]: false})}
-                    title="Playtest, history, templates and more"
                     onClick={() => this.setState({moreOpen: !moreOpen})}
                 >
                     <span style={{display: 'inline-flex', alignItems: 'center', gap: '.35rem'}}>
@@ -1713,12 +1979,11 @@ class DimodToolbar extends React.Component {
                             </Button>
                         </div>
                     )}
-                    {historyError ? (
-                        <div>{historyError}</div>
-                    ) : historyEntries === null ? (
-                        <div>{'Loading…'}</div>
+                    {historyError ? <div>{historyError}</div> : null}
+                    {historyEntries === null ? (
+                        historyError ? null : <div>{'Loading…'}</div>
                     ) : historyEntries.length === 0 ? (
-                        <div>{'No earlier saves yet... your first Save (or auto-save) will start showing up here.'}</div>
+                        <div>{'No earlier saves yet'}</div>
                     ) : (
                         <React.Fragment>
                             <div
@@ -1758,7 +2023,7 @@ class DimodToolbar extends React.Component {
                                 )}
                             </div>
                             {visible.length === 0 ? (
-                                <div>{`No ${historyTab === 'auto' ? 'auto-' : 'manual '}saves in this tab yet.`}</div>
+                                <div>{`No ${historyTab === 'auto' ? 'autosaves' : 'manual saves'} yet`}</div>
                             ) : visible.map(entry => {
                                 const isRenaming = renamingId === entry.id;
                                 const displayLabel = entry.label || (entry.is_auto ? 'Auto-save' : 'Manual save');
@@ -1785,7 +2050,7 @@ class DimodToolbar extends React.Component {
                                                     onBlur={() => this.handleSubmitRename(entry.id)}
                                                     onKeyDown={e => {
                                                         if (e.key === 'Enter') this.handleSubmitRename(entry.id);
-                                                        if (e.key === 'Escape') this.handleCancelRename();
+                                                        if (e.key === 'Escape') { e.stopPropagation(); this.handleCancelRename(); }
                                                     }}
                                                     style={{fontSize: '0.8rem', width: '100%'}}
                                                 />
@@ -1822,7 +2087,6 @@ class DimodToolbar extends React.Component {
                                                 {[shareButtonStyles.disabled]: this.state.downloadingId === entry.id}
                                             )}
                                             style={historyRowButton}
-                                            title="Download this save as a file"
                                             onClick={() => this.handleDownloadSnapshot(entry.id)}
                                         >
                                             {'Download'}
@@ -1880,28 +2144,16 @@ class DimodToolbar extends React.Component {
     }
     renderCollabStatus () {
         const {collabStatus, collabUsers} = this.state;
-        const info = COLLAB_STATUS_INFO[collabStatus] || COLLAB_STATUS_INFO.connecting;
         const hasMembers = collabUsers.length > 0;
         return (
             <div className={styles.menuBarItem}>
-                <style>{`
-                    @keyframes dimodCollabPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-                `}</style>
                 <Button
                     className={buttonClass()}
                     style={{cursor: 'pointer', minWidth: '8em', justifyContent: 'center'}}
                     onClick={this.handleOpenMembersModal}
-                    title={hasMembers ? 'See who\'s here' : 'Collaboration settings'}
                 >
                     <span style={{display: 'flex', alignItems: 'center', gap: '.4rem'}}>
-                        <span
-                            style={{
-                                ...collabDot,
-                                background: info.color,
-                                animation: info.pulse ? 'dimodCollabPulse 1.2s ease-in-out infinite' : 'none'
-                            }}
-                        />
-                        <span>{info.label}</span>
+                        <span>{COLLAB_LABELS[collabStatus] || COLLAB_LABELS.connecting}</span>
                         {hasMembers && (
                             <span style={collabAvatarStack}>
                                 {collabUsers.slice(0, 5).map((u, i) => (
@@ -1930,11 +2182,12 @@ class DimodToolbar extends React.Component {
         return (
             <Modal
                 id="dimodMembers"
-                contentLabel={isCollabDisabled() ? 'Collaboration' : `Who's here (${collabUsers.length})`}
-                className={promptStyles.modalContent}
+                contentLabel="People"
+                className={promptStyles.peopleModal}
                 onRequestClose={this.handleCloseMembersModal}
             >
                 <Box className={promptStyles.body}>
+                    {(isCollabDisabled() || collabUsers.length > 0) && <div style={peopleHead}>{isCollabDisabled() ? 'Live collab is off' : 'Here now'}</div>}
                     {collabUsers.map((u, i) => {
                         const color = colorForUserId(u.userId);
                         return (
@@ -1946,18 +2199,14 @@ class DimodToolbar extends React.Component {
                                     draggable={false}
                                     style={{...membersModalAvatar, borderColor: color}}
                                 />
-                                <span>{u.username}{u.username === myUsername ? ' (you)' : ''}</span>
+                                <span style={{minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{u.username}{u.username === myUsername ? ' (you)' : ''}</span>
                             </div>
                         );
                     })}
-                    {collabUsers.length === 0 && (
-                        <div style={{opacity: 0.7, padding: '.35rem 0'}}>
-                            {isCollabDisabled() ? 'Live collaboration is off.' : 'Nobody else is here.'}
-                        </div>
-                    )}
-                    <label style={collabToggleRow} title="Turn off if the editor is acting up. Reloads the page.">
+                    {getParam('p') && <DimodPeople />}
+                    <label style={collabToggleRow} title="Turn off if the editor is acting up">
                         <span>
-                            <div>{'Live collaboration'}</div>
+                            <div>{'Live collab'}</div>
                             <div style={{fontSize: '.75rem', opacity: 0.65}}>{'Changing this reloads the page'}</div>
                         </span>
                         <span style={collabSwitch(!isCollabDisabled())}>
@@ -2059,4 +2308,94 @@ class DimodLibraryWindow extends React.Component {
     }
 }
 DimodLibraryWindow.propTypes = {onRequestClose: PropTypes.func.isRequired, vm: PropTypes.instanceOf(VM).isRequired};
+class DimodPeople extends React.Component {
+    constructor (props) {
+        super(props);
+        this.state = {crew: null, q: '', role: 'admin', found: [], err: '', busy: false};
+        this.search = this.search.bind(this);
+        this.submit = this.submit.bind(this);
+    }
+    componentDidMount () { this.load(); }
+    componentWillUnmount () { clearTimeout(this.timer); }
+    call (path, opts = {}) {
+        return fetch(`${API_BASE}/projects/${getParam('p')}${path}`, {...opts, headers: {...authHeaders(), 'Content-Type': 'application/json'}})
+            .then(res => res.json().catch(() => ({})).then(d => {
+                if (res.status === 403) throw new Error('Only the owner and people who can edit can change this');
+                if (!res.ok) throw new Error(d.error || `Request failed (${res.status})`);
+                return d;
+            }));
+    }
+    load () { this.call('/admins').then(crew => this.setState({crew}), () => this.setState({crew: []})); }
+    search (e) {
+        const q = e.target.value;
+        this.setState({q, err: ''});
+        clearTimeout(this.timer);
+        if (q.trim().length < 2) return this.setState({found: []});
+        this.timer = setTimeout(() => fetch(`${API_BASE}/users?sort=username&q=${encodeURIComponent(q.trim())}`, {headers: authHeaders()})
+            .then(res => res.json())
+            .then(d => { if (this.state.q === q) this.setState({found: (d.users || []).filter(u => u.username !== getMyUsername()).slice(0, 5)}); })
+            .catch(() => {}), 250);
+    }
+    change (promise) {
+        this.setState({busy: true, err: ''});
+        promise.then(() => { this.setState({q: '', found: []}); this.load(); }, e => this.setState({err: e.message}))
+            .then(() => this.setState({busy: false}));
+    }
+    add (u, role = this.state.role) { this.change(this.call('/admins', {method: 'POST', body: JSON.stringify({userId: u.id, role})})); }
+    submit (e) {
+        e.preventDefault();
+        const q = this.state.q.trim();
+        const u = this.state.found.find(x => x.username.toLowerCase() === q.toLowerCase()) || this.state.found[0];
+        if (u) this.add(u);
+        else if (q) this.setState({err: `Nobody's called ${q}`});
+    }
+    render () {
+        const {crew, q, role, found, err, busy} = this.state;
+        const roles = [['admin', 'Can edit'], ['viewer', 'Can view']];
+        return (
+            <React.Fragment>
+                <div style={peopleHead}>{'On this project'}</div>
+                {crew && crew.length === 0 && <div style={{opacity: 0.7, padding: '.35rem 0'}}>{'Just the owner so far'}</div>}
+                {(crew || []).map(u => (
+                    <div key={u.id} style={membersModalRow}>
+                        <img src={u.avatar_url || getDefaultPfp(u.username)} alt="" draggable={false} style={{...membersModalAvatar, borderColor: colorForUserId(u.id)}} />
+                        <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{u.username}</span>
+                        <select value={u.role} disabled={busy} onChange={e => this.add(u, e.target.value)} style={{...peopleField, flex: 'none', width: 'auto', maxWidth: '6.5rem'}}>
+                            {roles.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        </select>
+                        <button type="button" style={peopleBtn} disabled={busy} onClick={() => this.change(this.call(`/admins/${u.id}`, {method: 'DELETE'}))}>{'Remove'}</button>
+                    </div>
+                ))}
+                <form onSubmit={this.submit} style={{display: 'flex', flexWrap: 'wrap', gap: '.4rem', marginTop: '.5rem'}}>
+                    <input value={q} onChange={this.search} placeholder="Username" aria-label="Username" autoComplete="off" spellCheck={false} style={{...peopleField, minWidth: '8rem'}} />
+                    <select value={role} onChange={e => this.setState({role: e.target.value})} aria-label="Role" style={{...peopleField, flex: 'none', width: 'auto', maxWidth: '6.5rem'}}>
+                        {roles.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                    <button type="submit" style={{...peopleBtn, background: 'var(--dimod-motion-primary, #6c5ce7)', borderColor: 'transparent', color: 'var(--dimod-on-accent, #fff)', fontWeight: 600}} disabled={busy || !q.trim()}>{'Add'}</button>
+                </form>
+                {found.length > 0 && (
+                    <div style={{display: 'flex', flexDirection: 'column', marginTop: '.25rem'}}>
+                        {found.map(u => (
+                            <button key={u.id} type="button" disabled={busy} onClick={() => this.add(u)} style={{...membersModalRow, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left'}}>
+                                <img src={u.avatar_url || getDefaultPfp(u.username)} alt="" draggable={false} style={{...membersModalAvatar, borderColor: 'transparent'}} />
+                                {u.username}
+                            </button>
+                        ))}
+                    </div>
+                )}
+                {err && <div style={{color: '#e5534b', fontSize: '.8rem', marginTop: '.35rem'}}>{err}</div>}
+            </React.Fragment>
+        );
+    }
+}
+const DimodDetailsWindow = ({onRequestClose}) => (
+    <Modal fullScreen contentLabel="Details" id="dimodDetailsWindow" onRequestClose={onRequestClose}>
+        <iframe
+            src={`${SITE}/game/${encodeURIComponent(getParam('p'))}/edit`}
+            style={{height: 'calc(100% - 3.125rem)', width: '100%', border: 0, display: 'block'}}
+            title="Details"
+        />
+    </Modal>
+);
+DimodDetailsWindow.propTypes = {onRequestClose: PropTypes.func.isRequired};
 export {DimodHistoryPreview, DimodLibraryWindow, DimodSavePill, DimodSeeInsideBar, dimodToolbar as DimodToolbar};

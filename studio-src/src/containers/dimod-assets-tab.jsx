@@ -821,9 +821,11 @@ const AssetsTab = ({vm}) => {
         e.target.value = null;
         if (!file || !selected) return;
         const [, ext] = splitName(file.name);
+        const bytes = await readFile(file);
+        if (!host.list.includes(selected)) return;
         selected.ext = ext.toLowerCase();
         selected.kind = kindOfExt(selected.ext);
-        host.replace(selected, await readFile(file));
+        host.replace(selected, bytes);
     };
     const handleNewText = async () => {
         const name = await askPrompt('Name for the new text file. Add a file extension for neato syntax highlighting.',
