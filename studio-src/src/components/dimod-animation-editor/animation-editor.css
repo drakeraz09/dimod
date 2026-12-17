@@ -301,7 +301,7 @@ $expr-bar-height: 4.9rem;
     position: relative;
     display: flex;
     flex-direction: column;
-    width: 16.5rem;
+    width: 19.5rem;
     flex-shrink: 0;
     min-height: 0;
     border-left: 1px solid $ui-black-transparent;
@@ -1399,4 +1399,33 @@ $expr-bar-height: 4.9rem;
 .ghost-empty {
     padding: 0.25rem 0;
     opacity: 0.6;
+}
+
+.text-field.text-area {
+    height: auto;
+    min-height: 3.5rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: 0.5rem;
+    resize: vertical;
+    line-height: 1.35;
+}
+
+.grid2 {
+    grid-template-columns: repeat(auto-fit, minmax(7.25rem, 1fr));
+}
+
+.scrub {
+    padding: 0 0.55rem;
+}
+
+.scrub-label {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.scrub-input {
+    min-width: 1.75rem;
+    flex-basis: 1.75rem;
 }

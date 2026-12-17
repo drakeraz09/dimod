@@ -251,7 +251,7 @@ class TargetPane extends React.Component {
     }
     shareBlocks (blocks, targetId, optFromTargetId) {
         // Position the top-level block based on the scroll position.
-        const topBlock = blocks.find(block => block.topLevel);
+        const topBlock = (Array.isArray(blocks) ? blocks : blocks.blocks || []).find(block => block.topLevel);
         if (topBlock) {
             let metrics;
             if (this.props.workspaceMetrics.targets[targetId]) {

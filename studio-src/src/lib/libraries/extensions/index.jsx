@@ -78,6 +78,8 @@ import jwArrayExtensionThumb from './penguinmod/extensions/jwArray.svg';
 import jwClassExtensionThumb from './penguinmod/extensions/jwClass.svg';
 import basicParticlesExtensionThumb from './penguinmod/extensions/basicParticles.svg';
 import tileMapsExtensionThumb from './penguinmod/extensions/tileMaps.svg';
+import dimodApiExtensionThumb from './penguinmod/extensions/dimodApi.svg';
+import dimodShadersExtensionThumb from './penguinmod/extensions/dimodShaders.svg';
 import jwTargetsExtensionThumb from './penguinmod/extensions/jwTargets.svg';
 import jwNumExtensionThumb from './penguinmod/extensions/jwNum.svg';
 import jwColorExtensionThumb from './penguinmod/extensions/jwColor.svg';
@@ -914,6 +916,24 @@ const menuItems = [
         featured: true
     },
     {
+        name: 'Shaders',
+        extensionId: 'dimodShaders',
+        iconURL: dimodShadersExtensionThumb,
+        tags: ['penguinmod', 'graphics'],
+        description: 'Put GLSL shaders on sprites and over the whole stage. Comes with presets and a shader manager.',
+        extDeveloper: 'draker',
+        featured: true
+    },
+    {
+        name: 'Dimod API',
+        extensionId: 'https://dimod.org/studio/static/extensions/byte/dimodApi.js',
+        iconURL: dimodApiExtensionThumb,
+        tags: ['penguinmod', 'datamgmt'],
+        description: 'Grab info about any Dimod user or game: dits, followers, plays, tags and a bunch more.',
+        extDeveloper: 'byte',
+        featured: true
+    },
+    {
         name: 'Objects',
         extensionId: 'https://extensions.penguinmod.com/extensions/DogeisCut/dogeiscutObject.js',
         iconURL: 'https://extensions.penguinmod.com/images/DogeisCut/dogeiscutObject.svg',
@@ -1335,6 +1355,7 @@ Please keep these in livetests to reduce bug reports on your fork! :)
 */
 if (IsLocal || IsLiveTests) {
     const extras = [
+
         {
             name: (
                 <FormattedMessage

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Reapplies dimod's patches to node_modules (lost on reinstall). Usage: apply-node-patches.py [root ...]  (default: this folder)
-# 1. scratch-svg-renderer sanitizer keeps same-document <use>   2. sprite blend modes (render + vm)
+# 1. scratch-svg-renderer sanitizer keeps same-document <use>   2. sprite blend modes (render + vm)   3. line boil effect
 import os, sys
 
 def patch(path, edits):
@@ -8,13 +8,13 @@ def patch(path, edits):
         return
     s = open(path).read()
     changed = False
-    for marker, old, new in edits:
+    for marker, old, new, *n in edits:
         if marker in s:
             continue
         if old not in s:
             print('MISSING anchor in', path, old[:50])
             continue
-        s = s.replace(old, new, 1)
+        s = s.replace(old, new, n[0] if n else 1)
         changed = True
     if changed:
         open(path, 'w').write(s)
@@ -159,3 +159,92 @@ vec3 dimodBlend(float m, vec3 s, vec3 b) {
 
 	#ifdef DRAW_MODE_straightAlpha
 """)])
+        patch(nm + '/scratch-render/src/ShaderManager.js', [('u_boilAmount', "ShaderManager.EFFECTS = Object.keys(ShaderManager.EFFECT_INFO);", """ShaderManager.EFFECT_INFO.boil = {
+    uniformName: 'u_boilAmount',
+    mask: 1 << Object.keys(ShaderManager.EFFECT_INFO).length,
+    converter: x => Math.abs(x),
+    shapeChanges: false
+};
+ShaderManager.EFFECT_INFO.boil_speed = {uniformName: 'u_boilSpeed', mask: 0, converter: x => Math.abs(x) || 8, shapeChanges: false};
+ShaderManager.EFFECT_INFO.boil_smooth = {uniformName: 'u_boilSmooth', mask: 0, converter: x => clampNumber(x, 0, 100) / 100, shapeChanges: false};
+
+ShaderManager.EFFECTS = Object.keys(ShaderManager.EFFECT_INFO);""")])
+        patch(nm + '/scratch-render/src/shaders/sprite.vert.glsl', [
+            ('uniform vec4 u_boil;', "\nattribute vec2 a_position;\n", "\n#ifdef ENABLE_boil\nuniform vec4 u_boil;\n#endif\nattribute vec2 a_position;\n"),
+            ('boilGrow', "\tfloat x = a_position.x;\n\tfloat y = a_position.y;\n", """\tfloat x = a_position.x;
+\tfloat y = a_position.y;
+\t#ifdef ENABLE_boil
+\tvec2 boilGrow = 1.0 + 2.0 * u_boil.xy;
+\tx *= boilGrow.x;
+\ty *= boilGrow.y;
+\t#endif
+"""),
+            ('(a_texCoord - 0.5) * boilGrow', "\tv_texCoord = a_texCoord;\n", "\tv_texCoord = a_texCoord;\n\t#ifdef ENABLE_boil\n\tv_texCoord = (a_texCoord - 0.5) * boilGrow + 0.5;\n\t#endif\n")])
+        patch(nm + '/scratch-render/src/shaders/sprite.frag.glsl', [
+            ('boilNoise', "const vec2 kCenter = vec2(0.5, 0.5);\n", """#ifdef ENABLE_boil
+uniform vec4 u_boil;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#endif
+uniform vec4 u_boilSeed;
+uniform float u_boilMix;
+vec2 boilHash(vec2 p) {
+\tvec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
+\tq += dot(q, q.yzx + 33.33);
+\treturn fract((q.xx + q.yz) * q.zy) * 2.0 - 1.0;
+}
+vec2 boilNoise(vec2 p) {
+\tvec2 i = floor(p);
+\tvec2 f = fract(p);
+\tf = f * f * (3.0 - 2.0 * f);
+\treturn mix(mix(boilHash(i), boilHash(i + vec2(1.0, 0.0)), f.x), mix(boilHash(i + vec2(0.0, 1.0)), boilHash(i + 1.0), f.x), f.y);
+}
+vec2 boilOffset(vec2 uv) {
+\tvec2 p = uv * u_boil.zw;
+\treturn mix(boilNoise(p + u_boilSeed.xy), boilNoise(p + u_boilSeed.zw), u_boilMix) * u_boil.xy;
+}
+precision mediump float;
+#endif
+
+const vec2 kCenter = vec2(0.5, 0.5);
+"""),
+            ('boilOffset(v_texCoord)', "\tgl_FragColor = texture2D(u_skin, texcoord0);\n", """\t#ifdef ENABLE_boil
+\ttexcoord0 += boilOffset(v_texCoord);
+\tgl_FragColor = texture2D(u_skin, texcoord0) * step(0.0, texcoord0.x) * step(texcoord0.x, 1.0) * step(0.0, texcoord0.y) * step(texcoord0.y, 1.0);
+\t#else
+\tgl_FragColor = texture2D(u_skin, texcoord0);
+\t#endif
+""")])
+        patch(nm + '/scratch-render/src/RenderWebGL.js', [
+            ('this._boilUniforms(', "            if (opts.extraUniforms) Object.assign(uniforms, opts.extraUniforms);\n", "            if (opts.extraUniforms) Object.assign(uniforms, opts.extraUniforms);\n            if (effectBits & ShaderManager.EFFECT_INFO.boil.mask) this._boilUniforms(drawable, uniforms, drawMode);\n"),
+            ('_boilUniforms (', "    updateDrawableEffect (drawableID, effectName, value) {", """    _boilUniforms (drawable, uniforms, drawMode) {
+        const [w, h] = drawable.skin.size;
+        const [sx, sy] = drawable.scale;
+        const a = uniforms.u_boilAmount * 100;
+        const step = performance.now() / 1000 * uniforms.u_boilSpeed;
+        const i = Math.floor(step);
+        const sm = uniforms.u_boilSmooth;
+        const t = sm ? Math.min(1, Math.max(0, (step - i - 1 + sm) / sm)) : 0;
+        const seed = n => [(n * 0.6180339887) % 1 * 97, (n * 0.7548776662) % 1 * 89];
+        uniforms.u_boil = [a / Math.max(w * Math.abs(sx), 1e-3), a / Math.max(h * Math.abs(sy), 1e-3), w / 12, h / 12];
+        uniforms.u_boilSeed = seed(i).concat(seed(i + 1));
+        uniforms.u_boilMix = t * t * (3 - 2 * t);
+        if (drawMode === ShaderManager.DRAW_MODE.default) this.dirty = true;
+    }
+
+    updateDrawableEffect (drawableID, effectName, value) {""")])
+        patch(nm + '/scratch-vm/src/sprites/rendered-target.js', [('boil_smooth: 0', "            vertical_shear: 0\n", "            vertical_shear: 0,\n            boil: 0,\n            boil_speed: 0,\n            boil_smooth: 0\n")])
+        patch(nm + '/scratch-vm/src/blocks/scratch3_looks.js', [('boil_smooth', """                Scratch3LooksBlocks.EFFECT_BRIGHTNESS_LIMIT.max);
+            break;
+""", """                Scratch3LooksBlocks.EFFECT_BRIGHTNESS_LIMIT.max);
+            break;
+        case 'boil':
+        case 'boil_smooth':
+            clampedValue = MathUtil.clamp(value, 0, 100);
+            break;
+        case 'boil_speed':
+            clampedValue = MathUtil.clamp(value, 0, 60);
+            break;
+""")])
+        for sb in ('/scratch-blocks/dist/vertical.js', '/scratch-blocks/dist/web/vertical.js'):
+            patch(nm + sb, [('BOIL_SMOOTH', r'[\"vertical shear\",\"VERTICAL_SHEAR\"]]', r'[\"vertical shear\",\"VERTICAL_SHEAR\"],[\"line boil\",\"BOIL\"],[\"line boil speed\",\"BOIL_SPEED\"],[\"line boil smoothness\",\"BOIL_SMOOTH\"]]', -1)])

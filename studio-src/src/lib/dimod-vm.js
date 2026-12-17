@@ -1,5 +1,6 @@
 import sb3 from 'scratch-vm/src/serialization/sb3';
 import Blocks from 'scratch-vm/src/engine/blocks';
+import defaultExtensionURLs from 'scratch-vm/src/extension-support/tw-default-extension-urls';
 import adapter from 'scratch-vm/src/engine/adapter';
 const patchEmitWorkspaceUpdateGuard = vm => {
     if (vm.__dimodWorkspaceUpdateGuarded) return;
@@ -182,6 +183,34 @@ const patchMissingStage = vm => {
                 projectJSON.targets.unshift(stage);
                 vm.__dimodRepairedOnLoad = 'stage';
             }
+            let dropped = 0;
+            for (const t of targets) {
+                const comments = t.comments && typeof t.comments === 'object' ? t.comments : {};
+                const blocks = t.blocks && typeof t.blocks === 'object' ? t.blocks : {};
+                const ids = Object.keys(comments).filter(id => comments[id] && typeof comments[id] === 'object');
+                const live = id => {
+                    const b = blocks[comments[id].blockId];
+                    return !!b && !Array.isArray(b) && b.comment === id;
+                };
+                const rank = id => (comments[id].text ? 0 : 2) + (live(id) ? 0 : 1);
+                const spots = new Set();
+                const seen = new Set();
+                for (const id of ids.sort((a, b) => rank(a) - rank(b))) {
+                    const c = comments[id];
+                    const spot = `${Math.round(c.x)},${Math.round(c.y)}`;
+                    const text = String(c.text || '');
+                    const attached = live(id);
+                    if ((!attached && seen.has(`${spot}|${text}`)) || (!text && (spots.has(spot) || (!attached && c.blockId)))) {
+                        if (attached) delete blocks[c.blockId].comment;
+                        delete comments[id];
+                        dropped++;
+                        continue;
+                    }
+                    spots.add(spot);
+                    seen.add(`${spot}|${text}`);
+                }
+            }
+            if (dropped) console.warn(`dimod: dropped ${dropped} stacked duplicate comment(s) on load`);
         }
         return original(projectJSON, zip);
     };
@@ -198,6 +227,12 @@ const patchMissingStage = vm => {
             throw error;
         });
     };
+};
+const patchStableIds = vm => {
+    if (vm.__dimodStableIds) return;
+    vm.__dimodStableIds = true;
+    const toJSON = vm.toJSON.bind(vm);
+    vm.toJSON = (targetId, options, ...rest) => toJSON(targetId, {allowOptimization: false, ...options}, ...rest);
 };
 const unsaveableProjectReason = vm => {
     const targets = ((vm && vm.runtime && vm.runtime.targets) || []).filter(t => t.isOriginal);
@@ -220,6 +255,7 @@ const canProxy = url => {
     } catch (e) { return false; }
 };
 const desktopOffline = () => location.protocol === 'dimod:' || location.hostname === 'dimod.localhost';
+Object.assign(defaultExtensionURLs, {dogeiscutObject: 'https://extensions.penguinmod.com/extensions/DogeisCut/dogeiscutObject.js'});
 const MOVED_EXTENSION_HOSTS = {
     'sharkpools-extensions.vercel.app': 'https://sharkpool-sp.github.io/SharkPools-Extensions'
 };
@@ -548,4 +584,4 @@ const patchBlockGraphIntegrity = vm => {
         return originalInstallTargets(targets, ...rest);
     };
 };
-export {patchBlockGraphIntegrity as blockGraphIntegrityDefault, blocksRevision, patchExtensionProxy as extensionProxyDefault, patchBlockGraphIntegrity, patchEmitWorkspaceUpdateGuard, patchExtensionProxy, patchExtensionStorageRoundTrip, patchMissingStage, patchMonitorsBeforeTargets, patchParseProjectOptionsGuard, patchSafeStop, patchSpriteLookup, repairBlockGraph, toTopOfGroup, tracksBlocksRevision, unsaveableProjectReason};
+export {patchBlockGraphIntegrity as blockGraphIntegrityDefault, blocksRevision, patchExtensionProxy as extensionProxyDefault, patchBlockGraphIntegrity, patchEmitWorkspaceUpdateGuard, patchExtensionProxy, patchExtensionStorageRoundTrip, patchMissingStage, patchMonitorsBeforeTargets, patchParseProjectOptionsGuard, patchSafeStop, patchSpriteLookup, patchStableIds, repairBlockGraph, toTopOfGroup, tracksBlocksRevision, unsaveableProjectReason};

@@ -80,10 +80,13 @@ class DimodPanels extends React.Component {
         return typeof panel.defaultWeight === 'number' ? panel.defaultWeight : 1;
     }
     isCollapsed (panel) {
-        const stored = this.state.collapsed[panel.key];
+        const stored = this.state.collapsed[panel.storeKey || panel.key];
         return panel.collapsible && (typeof stored === 'undefined' ? !!panel.defaultCollapsed : !!stored);
     }
-    setCollapsed (key, value) { this.persist({collapsed: {...this.state.collapsed, [key]: value}}); }
+    setCollapsed (key, value) {
+        const panel = this.props.panels.find(p => p.key === key);
+        this.persist({collapsed: {...this.state.collapsed, [(panel && panel.storeKey) || key]: value}});
+    }
     handleCollapse (e) { this.setCollapsed(e.currentTarget.dataset.key, true); }
     handleExpand (e) { this.setCollapsed(e.currentTarget.dataset.key, false); }
     setContainer (el) { this.container = el; }
@@ -308,6 +311,7 @@ DimodPanels.propTypes = {
         kind: PropTypes.oneOf(['flex', 'fixed']),
         collapsible: PropTypes.bool,
         defaultCollapsed: PropTypes.bool,
+        storeKey: PropTypes.string,
         defaultWeight: PropTypes.number,
         maxWidth: PropTypes.string,
         element: PropTypes.node

@@ -31,6 +31,7 @@ const isTrustedExtensionOrigin = url => (
     url.startsWith('https://sharkpool-sp.github.io/SharkPools-Extensions/') || // SharkPool (github link)
     url.startsWith('https://pen-group.github.io/') || // Pen-Group / ObviousAlexC
     url.startsWith('https://draker.8os.space/') ||
+    url.startsWith('https://dimod.org/studio/static/extensions/') ||
 
     /* For development */
     url.startsWith('http://localhost:8000') ||

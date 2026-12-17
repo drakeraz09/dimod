@@ -969,6 +969,7 @@ const GUIComponent = props => {
                             kind: 'flex',
                             collapsible: true,
                             defaultCollapsed: !urlParams.get('p'),
+                            storeKey: urlParams.get('p') ? 'chat' : 'chat-offline',
                             defaultWeight: 0.4,
                             maxWidth: '50%',
                             element: <DimodProjectChat />

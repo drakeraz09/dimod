@@ -28,9 +28,13 @@ import {
     DRAW_TOOLS,
     drawTarget,
     newDrawingFrame,
-    renderThumbnail
+    renderThumbnail,
+    uiToast
 } from '../../lib/dimod-animation/editor';
 import {animationsOf} from '../../lib/dimod-animation/runtime';
+import {projectFonts, addFontFiles, SHAPES, PARTS_MIME} from '../../lib/dimod-animation/objects';
+import {PRESETS as SHADER_PRESETS, shadersOf, shaderCode, uniformNames} from '../../lib/dimod-shaders';
+import {openShaderManager} from '../../lib/dimod-shader-ui';
 import undoIcon from '../sound-editor/icon--undo.svg';
 import redoIcon from '../sound-editor/icon--redo.svg';
 import gridIcon from './grid.svg';
@@ -129,7 +133,7 @@ class TextField extends React.Component {
         this.handleBlur = () => this.commit();
         this.handleKeyDown = e => {
             e.stopPropagation();
-            if (e.key === 'Enter') e.target.blur();
+            if (e.key === 'Enter' && (!this.props.multiline || e.ctrlKey || e.metaKey)) e.target.blur();
             if (e.key === 'Escape') this.setState({text: null}, () => e.target.blur());
         };
     }
@@ -138,15 +142,17 @@ class TextField extends React.Component {
         this.setState({text: null});
     }
     render () {
-        const {value, placeholder, className, title} = this.props;
+        const {value, placeholder, className, title, multiline} = this.props;
+        const Tag = multiline ? 'textarea' : 'input';
         return (
-            <input
+            <Tag
                 aria-label={title || placeholder}
-                className={classNames(styles.textField, className)}
+                className={classNames(styles.textField, {[styles.textArea]: multiline}, className)}
                 placeholder={placeholder}
+                rows={multiline ? 3 : null}
                 spellCheck="false"
                 title={title}
-                type="text"
+                type={multiline ? null : 'text'}
                 value={this.state.text === null ? value : this.state.text}
                 onBlur={this.handleBlur}
                 onChange={this.handleChange}
@@ -157,6 +163,7 @@ class TextField extends React.Component {
 }
 TextField.propTypes = {
     className: PropTypes.string,
+    multiline: PropTypes.bool,
     onCommit: PropTypes.func.isRequired,
     placeholder: PropTypes.string,
     title: PropTypes.string,
@@ -389,11 +396,11 @@ ColorSwatch.propTypes = {
     title: PropTypes.string,
     value: PropTypes.number
 };
-const closedSections = new Set(['Effects', 'Style', 'Mask', 'Advanced', 'Music']);
+const closedSections = new Set(['Color', 'Distort', 'Line boil', 'Shader', 'Deform', 'Style', 'Layer', 'Mask', 'Advanced', 'Music']);
 class Section extends React.Component {
     constructor (props) {
         super(props);
-        this.state = {closed: closedSections.has(props.title)};
+        this.state = {closed: closedSections.has(props.title) && !props.badge};
         this.handleToggle = this.handleToggle.bind(this);
     }
     handleToggle () {
@@ -422,8 +429,10 @@ class Section extends React.Component {
     }
 }
 Section.propTypes = {badge: PropTypes.string, children: PropTypes.node, title: PropTypes.string.isRequired};
-const EFFECT_TRACKS = ['fxColor', 'fxBrightness', 'fxGhost', 'fxPixelate', 'fxMosaic', 'fxMosaicX', 'fxMosaicY', 'fxWhirl', 'fxFisheye',
-    'tint', 'blendMode', 'fxCustom', 'fxChromaticX', 'fxChromaticY'];
+const COLOR_TRACKS = ['fxColor', 'fxBrightness', 'fxSaturation', 'fxGhost', 'fxRed', 'fxGreen', 'fxBlue', 'fxOpaque', 'tint', 'blendMode', 'fxCustom'];
+const DISTORT_TRACKS = ['fxPixelate', 'fxMosaic', 'fxMosaicX', 'fxMosaicY', 'fxWhirl', 'fxFisheye', 'fxChromaticX', 'fxChromaticY', 'fxRepeatX', 'fxRepeatY'];
+const BOIL_TRACKS = ['boilAmount', 'boilFreq', 'boilSmooth'];
+const SHADER_TRACKS = ['shader', 'sh0', 'sh1', 'sh2', 'sh3', 'sh4', 'sh5', 'shColor0', 'shColor1'];
 const ADVANCED_TRACKS = ['skewX', 'skewY', 'pivotX', 'pivotY', 'padding', 'afterimageIntensity', 'afterimageFade',
     'afterimageInterval', 'clipTop', 'clipBottom', 'clipLeft', 'clipRight'];
 const LAYER_TRACKS = ['relativeTo', 'followPos', 'followRot', 'followScale', 'visible', 'zIndex'];
@@ -509,6 +518,15 @@ CostumeGrid.propTypes = {
 };
 class Inspector extends React.Component {
     get st () { return this.props.ed.st; }
+    many (g) {
+        const st = this.st;
+        return st.selGroups.size > 1 && st.selGroups.has(g.name) ? [...st.selGroups].map(n => st.group(n)).filter(Boolean) : [g];
+    }
+    put (g, key, t, v, opts) {
+        const st = this.st, pose = st.currentPose(), own = o => pose.get(st.groupIndex(o.name), key);
+        const rel = ['x', 'y', 'rotation'].includes(key) ? v - own(g) : null;
+        for (const o of this.many(g).filter(o => !TD[key] || !TD[key].obj || o.kind === TD[key].obj)) setKey(o, key, t, rel === null ? v : Math.round((own(o) + rel) * 1000) / 1000, opts);
+    }
     h (id, fn) { return handler(this, id, fn); }
     editTime (g) {
         const st = this.st;
@@ -534,11 +552,14 @@ class Inspector extends React.Component {
         const on = state === 'on';
         const toggle = this.h(`${key}:diamond`, () => {
             const t = this.editTime(g);
-            if (hasKeyAt(g, key, t)) { st.mutate('Remove keyframe', () => removeKeyAt(g, key, t)); return; }
+            if (hasKeyAt(g, key, t)) { st.mutate('Remove keyframe', () => this.many(g).forEach(o => removeKeyAt(o, key, t))); return; }
             let v = st.currentPose().get(st.groupIndex(g.name), key);
             if (discrete) v = v ? 1 : 0;
             const opts = discrete ? {exact: true, ease: 'Step'} : {exact: true};
-            st.mutate('Add keyframe', () => setKey(g, key, t, v, opts));
+            st.mutate('Add keyframe', () => this.many(g).forEach(o => {
+                const ov = o === g ? v : st.currentPose().get(st.groupIndex(o.name), key);
+                setKey(o, key, t, discrete ? (ov ? 1 : 0) : ov, opts);
+            }));
         });
         return (
             <button
@@ -583,7 +604,7 @@ class Inspector extends React.Component {
             items.push({
                 label: 'Remove part-wide expression',
                 icon: 'close',
-                action: () => st.mutate('Remove expression', () => { delete g.exprs[key]; })
+                action: () => st.mutate('Remove expression', () => this.many(g).forEach(o => { delete o.exprs[key]; }))
             });
         }
         if (tr) {
@@ -603,14 +624,14 @@ class Inspector extends React.Component {
         items.push({
             label: 'Reset to default',
             icon: 'undo',
-            action: () => st.mutate('Reset', () => setKey(g, key, this.editTime(g), d.def))
+            action: () => st.mutate('Reset', () => this.put(g, key, this.editTime(g), d.def))
         });
         if (tr) {
             items.push({
                 label: 'Delete track',
                 icon: 'trash',
                 danger: true,
-                action: () => st.mutate('Delete track', () => { delete g.tracks[key]; })
+                action: () => st.mutate('Delete track', () => this.many(g).forEach(o => { delete o.tracks[key]; }))
             });
         }
         showMenu(items, {x: e.clientX, y: e.clientY}, {ctx: true});
@@ -619,7 +640,7 @@ class Inspector extends React.Component {
         const st = this.st;
         const t = this.editTime(g);
         const v = st.currentPose().get(st.groupIndex(g.name), key);
-        st.mutate(key === 'scaleY' ? 'Flip vertically' : 'Flip horizontally', () => setKey(g, key, t, -v));
+        st.mutate(key === 'scaleY' ? 'Flip vertically' : 'Flip horizontally', () => this.many(g).forEach(o => setKey(o, key, t, -st.currentPose().get(st.groupIndex(o.name), key))));
     }
     animatedCount (g, keys) {
         const n = keys.filter(k => g.tracks[k] && g.tracks[k].keyframes.length).length;
@@ -646,13 +667,13 @@ class Inspector extends React.Component {
                     onChange={this.h(`${key}:change`, (v, phase) => {
                         const t = this.editTime(g);
                         if (phase === 'start') st.beginChange(`Set ${d.label}`);
-                        else if (phase === 'drag') st.live(() => setKey(g, key, t, v));
+                        else if (phase === 'drag') st.live(() => this.put(g, key, t, v));
                         else if (phase === 'end') st.endChange();
-                        else st.mutate(`Set ${d.label}`, () => setKey(g, key, t, v));
+                        else st.mutate(`Set ${d.label}`, () => this.put(g, key, t, v));
                     })}
                     onContextMenu={this.h(`${key}:menu`, e => this.propMenu(g, key, e))}
                     onReset={this.h(`${key}:reset`,
-                        () => st.mutate(`Reset ${d.label}`, () => setKey(g, key, this.editTime(g), d.def)))}
+                        () => st.mutate(`Reset ${d.label}`, () => this.put(g, key, this.editTime(g), d.def)))}
                 />
                 {this.diamond(g, key, ks.diamond)}
             </div>
@@ -668,7 +689,7 @@ class Inspector extends React.Component {
                     checked={!!st.currentPose().get(gi, key)}
                     title={label || TD[key].label}
                     onChange={this.h(`${key}:toggle`, v => st.mutate(`Set ${TD[key].label}`,
-                        () => setKey(g, key, this.editTime(g), v ? 1 : 0, {ease: 'Step'})))}
+                        () => this.put(g, key, this.editTime(g), v ? 1 : 0, {ease: 'Step'})))}
                 />
                 {this.diamond(g, key, this.keyState(g, key).diamond, true)}
             </Row$1>
@@ -686,12 +707,12 @@ class Inspector extends React.Component {
                     icon="undo"
                     title={`Reset ${name}`}
                     onClick={this.h(`${key}:reset`,
-                        () => st.mutate(`Reset ${name}`, () => setKey(g, key, this.editTime(g), TD[key].def)))}
+                        () => st.mutate(`Reset ${name}`, () => this.put(g, key, this.editTime(g), TD[key].def)))}
                 />
                 <ColorSwatch
                     title={label || name}
                     value={st.currentPose().get(gi, key)}
-                    onChange={this.h(`${key}:color`, v => st.live(() => setKey(g, key, this.editTime(g), v)))}
+                    onChange={this.h(`${key}:color`, v => st.live(() => this.put(g, key, this.editTime(g), v)))}
                     onCommit={this.h(`${key}:colorDone`, () => st.endChange())}
                     onStart={this.h(`${key}:colorStart`, () => st.beginChange(`Set ${name}`))}
                 />
@@ -715,7 +736,7 @@ class Inspector extends React.Component {
                     title={label || TD[key].label}
                     value={cur}
                     onChange={this.h(`${key}:select`, v => st.mutate(`Set ${TD[key].label}`,
-                        () => setKey(g, key, this.editTime(g), v, {ease: 'Step'})))}
+                        () => this.put(g, key, this.editTime(g), v, {ease: 'Step'})))}
                 />
             </Row$1>
         );
@@ -957,6 +978,223 @@ class Inspector extends React.Component {
             </div>
         );
     }
+    strAt (g, key) {
+        const tr = g.tracks[key];
+        let cur = TD[key].def;
+        if (tr && tr.keyframes.length) {
+            cur = tr.keyframes[0].value;
+            for (const k of tr.keyframes) if (k.sec <= this.st.sec + 1e-9) cur = k.value;
+        }
+        return String(cur ?? '');
+    }
+    setStr (g, key, v) {
+        this.st.mutate(`Set ${TD[key].label}`, () => this.put(g, key, this.editTime(g), v, {ease: 'Step'}));
+    }
+    uploadFont (g) {
+        const runtime = this.props.ed.ext.runtime;
+        pickFiles('.ttf,.otf,.woff,.woff2,font/*', true)
+            .then(files => files.length && addFontFiles(runtime, files))
+            .then(names => names && names.length && this.setStr(g, 'font', names[0]))
+            .catch(e => uiToast(`Couldn't add that font: ${e.message || e}`, true, 4000));
+    }
+    textSection (g) {
+        const fonts = projectFonts(this.props.ed.ext.runtime).map(f => ({value: f.name, label: f.name}));
+        const font = this.strAt(g, 'font');
+        if (!fonts.some(f => f.value === font)) fonts.push({value: font, label: `${font} (missing)`});
+        return (
+            <Section title="Text">
+                <Row$1 color={TD.text.color}>
+                    <TextField
+                        multiline
+                        className={styles.grow}
+                        title="Text (Ctrl+Enter to finish)"
+                        value={this.strAt(g, 'text')}
+                        onCommit={this.h('obj:text', v => this.setStr(g, 'text', v))}
+                    />
+                    {this.diamond(g, 'text', this.keyState(g, 'text').diamond)}
+                </Row$1>
+                <Row$1 color={TD.font.color} label="Font">
+                    <Dropdown
+                        className={styles.grow}
+                        options={fonts}
+                        title="Font"
+                        value={font}
+                        onChange={this.h('obj:font', v => this.setStr(g, 'font', v))}
+                    />
+                    <ToolButton
+                        className={styles.mini}
+                        icon="import"
+                        title="Upload a font file (TTF, OTF, WOFF). It gets saved into the project as WOFF"
+                        onClick={this.h('obj:fontUpload', () => this.uploadFont(g))}
+                    />
+                </Row$1>
+                <div className={styles.grid2}>
+                    {this.propScrub(g, 'fontSize', {short: 'Size'})}
+                    {this.propScrub(g, 'lineHeight', {short: 'Lines'})}
+                    {this.propScrub(g, 'letterSpacing', {short: 'Spacing', step: 0.5})}
+                    {this.propScrub(g, 'textWrap', {short: 'Wrap', tip: 'Wrap lines wider than this. 0 = no wrapping'})}
+                </div>
+                {this.propColor(g, 'textColor', 'Color')}
+                {this.propSelect(g, 'textAlign', 'Align', ['left', 'center', 'right'])}
+                {this.propToggle(g, 'textBold', 'Bold')}
+                {this.propToggle(g, 'textItalic', 'Italic')}
+            </Section>
+        );
+    }
+    particleSection (g) {
+        return (
+            <Section title="Particles">
+                {this.propSelect(g, 'pShape', 'Shape', SHAPES)}
+                <div className={styles.grid2}>
+                    {this.propScrub(g, 'pRate', {short: 'Rate', tip: 'Particles per second'})}
+                    {this.propScrub(g, 'pLife', {short: 'Life', step: 0.05})}
+                    {this.propScrub(g, 'pSpeed', {short: 'Speed'})}
+                    {this.propScrub(g, 'pDir', {short: 'Direction', tip: '0 is up, 90 is right'})}
+                    {this.propScrub(g, 'pSpread', {short: 'Spread'})}
+                    {this.propScrub(g, 'pGravity', {short: 'Gravity', step: 5})}
+                    {this.propScrub(g, 'pSize', {short: 'Size'})}
+                    {this.propScrub(g, 'pSizeEnd', {short: 'End size'})}
+                    {this.propScrub(g, 'pAlphaEnd', {short: 'End alpha'})}
+                    {this.propScrub(g, 'pSpin', {short: 'Spin'})}
+                    {this.propScrub(g, 'pAreaW', {short: 'Area W', tip: 'Spawn anywhere in a box this wide'})}
+                    {this.propScrub(g, 'pAreaH', {short: 'Area H', tip: 'Spawn anywhere in a box this tall'})}
+                    {this.propScrub(g, 'pSeed', {short: 'Seed', precision: 0})}
+                </div>
+                {this.propColor(g, 'pColor', 'Color')}
+                {this.propColor(g, 'pColorEnd', 'End color')}
+                {this.propToggle(g, 'pPrewarm', 'Already going at the start')}
+            </Section>
+        );
+    }
+    mediaSection (g) {
+        const assets = this.props.ed.ext.runtime.dimodAssets;
+        const list = assets ? assets.list.filter(a => a.kind === 'image' || a.kind === 'video') : [];
+        const cur = this.strAt(g, 'mediaAsset');
+        const options = [{value: '', label: 'none'}, ...list.map(a => ({value: a.name, label: `${a.name} (${a.kind})`}))];
+        if (cur && !list.some(a => a.name === cur)) options.push({value: cur, label: `${cur} (missing)`});
+        const video = list.some(a => a.name === cur && a.kind === 'video');
+        return (
+            <Section title="Media">
+                <Row$1 color={TD.mediaAsset.color} label="Asset">
+                    <Dropdown
+                        className={styles.grow}
+                        options={options}
+                        title="Image or video from the Assets tab"
+                        value={cur}
+                        onChange={this.h('obj:media', v => this.setStr(g, 'mediaAsset', v))}
+                    />
+                </Row$1>
+                {list.length ? null : <Hint>{'Upload images or videos in the Assets tab first'}</Hint>}
+                {video ? (
+                    <React.Fragment>
+                        <div className={styles.grid2}>
+                            {this.propScrub(g, 'mediaTime', {short: 'Start at', step: 0.05, tip: 'Where in the video the animation starts'})}
+                            {this.propScrub(g, 'mediaSpeed', {short: 'Speed'})}
+                        </div>
+                        {this.propToggle(g, 'mediaLoop', 'Loop')}
+                    </React.Fragment>
+                ) : null}
+            </Section>
+        );
+    }
+    shaderSection (g) {
+        const runtime = this.props.ed.ext.runtime;
+        const name = this.strAt(g, 'shader');
+        const names = [...shadersOf(runtime).library.keys(), ...Object.keys(SHADER_PRESETS)];
+        const options = [{value: '', label: 'none'}, ...names.map(n => ({value: n, label: n}))];
+        if (name && !names.includes(name)) options.push({value: name, label: `${name} (missing)`});
+        const code = name ? shaderCode(name) : null;
+        let fi = 0, ci = 0;
+        const fields = code ? uniformNames(code).map(u => {
+            if (u.type === 'float' && fi < 6) return {key: `sh${fi++}`, name: u.name, color: false};
+            if ((u.type === 'vec3' || u.type === 'vec4') && ci < 2) return {key: `shColor${ci++}`, name: u.name, color: true};
+            return null;
+        }).filter(Boolean) : [];
+        return (
+            <Section badge={this.animatedCount(g, SHADER_TRACKS)} title="Shader">
+                <Row$1 color={TD.shader.color} label="Shader">
+                    <Dropdown
+                        className={styles.grow}
+                        options={options}
+                        title="A GLSL shader from the Shaders extension (presets or your shader manager)"
+                        value={name}
+                        onChange={this.h('shader:pick', v => this.setStr(g, 'shader', v))}
+                    />
+                    <ToolButton
+                        className={styles.mini}
+                        icon="expr"
+                        title="Open shader manager"
+                        onClick={this.h('shader:manager', () => openShaderManager(runtime, name || null))}
+                    />
+                </Row$1>
+                {fields.filter(f => !f.color).length ? (
+                    <div className={styles.grid2}>
+                        {fields.filter(f => !f.color).map(f => this.propScrub(g, f.key, {short: f.name, step: 0.05, tip: `${f.name} (shader value, keyframe it to tween)`}))}
+                    </div>
+                ) : null}
+                {fields.filter(f => f.color).map(f => this.propColor(g, f.key, f.name))}
+            </Section>
+        );
+    }
+    deformSection (g) {
+        const st = this.st;
+        const ed = this.props.ed;
+        const grid = g.warpGrid;
+        return (
+            <Section badge={this.animatedCount(g, ['warp'])} title="Deform">
+                {grid ? (
+                    <React.Fragment>
+                        <Row$1 color={TD.warp.color} label="Grid">
+                            <Dropdown
+                                className={styles.grow}
+                                options={[1, 2, 3, 4, 5, 6].map(n => ({value: n, label: `${n} × ${n}`}))}
+                                title="Cells across and down (changing it resets the points)"
+                                value={grid.c}
+                                onChange={this.h('warp:size', v => ed.setWarpGrid(g, Number(v)))}
+                            />
+                        </Row$1>
+                        <Row$1>
+                            <ToolButton
+                                icon="move"
+                                on={!!st.view.warpEdit}
+                                title="Drag the grid points on the canvas. Each drag keys the deform at the playhead"
+                                onClick={this.h('warp:edit', () => ed.viewport.toggle('warpEdit'))}
+                            >
+                                {st.view.warpEdit ? 'Done' : 'Edit points'}
+                            </ToolButton>
+                            <span className={styles.grow} />
+                            <ToolButton
+                                icon="undo"
+                                title="Put every point back (keyed at the playhead)"
+                                onClick={this.h('warp:reset', () => ed.resetWarp(g))}
+                            />
+                            <ToolButton
+                                danger
+                                icon="trash"
+                                title="Remove the deform grid"
+                                onClick={this.h('warp:remove', () => ed.removeWarp(g))}
+                            />
+                        </Row$1>
+                    </React.Fragment>
+                ) : (
+                    <Row$1>
+                        <ToolButton
+                            icon="plus"
+                            title="Bend this part by dragging a grid of points"
+                            onClick={this.h('warp:add', () => ed.setWarpGrid(g, 3))}
+                        >
+                            {'Add deform grid'}
+                        </ToolButton>
+                    </Row$1>
+                )}
+            </Section>
+        );
+    }
+    kindSection (g) {
+        if (g.kind === 'text') return this.textSection(g);
+        if (g.kind === 'particles') return this.particleSection(g);
+        return this.mediaSection(g);
+    }
     partHead (g) {
         const ed = this.props.ed;
         const thumb = ed.costumeThumbForGroup(g);
@@ -966,13 +1204,13 @@ class Inspector extends React.Component {
                 <div className={styles.column}>
                     <TextField title="Part name" value={g.name} onCommit={this.h('part:rename', v => ed.renamePart(g, v))} />
                     <div className={styles.row}>
-                        <ToolButton
+                        {g.kind ? null : <ToolButton
                             icon="sprite"
                             title="Where this part's costumes come from"
                             onClick={this.h('part:sprite', () => ed.changeSpriteDialog(g))}
                         >
                             {g.spriteName === THIS_SPRITE ? 'This sprite' : (g.spriteName || '?')}
-                        </ToolButton>
+                        </ToolButton>}
                         <span className={styles.grow} />
                         <ToolButton
                             icon="copy"
@@ -1036,9 +1274,11 @@ class Inspector extends React.Component {
                     value={nine[k]}
                     onChange={this.h(`nine:${k}`, (v, phase) => {
                         const apply = () => {
-                            g.nineSlice = Object.assign({}, g.nineSlice || {l: 0, r: 0, t: 0, b: 0}, {[k]: v});
-                            const n = g.nineSlice;
-                            if (!n.l && !n.r && !n.t && !n.b) delete g.nineSlice;
+                            for (const o of this.many(g)) {
+                                o.nineSlice = Object.assign({}, o.nineSlice || {l: 0, r: 0, t: 0, b: 0}, {[k]: v});
+                                const n = o.nineSlice;
+                                if (!n.l && !n.r && !n.t && !n.b) delete o.nineSlice;
+                            }
                         };
                         if (phase === 'start') st.beginChange('Nine-slice');
                         else if (phase === 'drag') st.live(apply);
@@ -1067,7 +1307,7 @@ class Inspector extends React.Component {
         return (
             <React.Fragment>
                 {this.partHead(g)}
-                {binding ? this.costumeSection(g, binding) : this.noCostumes(g)}
+                {g.kind ? this.kindSection(g) : binding ? this.costumeSection(g, binding) : this.noCostumes(g)}
                 <Section title="Transform">
                     <div className={styles.grid2}>
                         {this.propScrub(g, 'x', {short: 'X'})}
@@ -1095,6 +1335,73 @@ class Inspector extends React.Component {
                         </ToolButton>
                     </Row$1>
                 </Section>
+                <Section badge={this.animatedCount(g, COLOR_TRACKS)} title="Color">
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'fxColor', {short: 'Hue'})}
+                        {this.propScrub(g, 'fxBrightness', {short: 'Bright'})}
+                        {this.propScrub(g, 'fxSaturation', {short: 'Sat'})}
+                        {this.propScrub(g, 'fxGhost', {short: 'Ghost'})}
+                        {this.propScrub(g, 'fxRed', {short: 'Red'})}
+                        {this.propScrub(g, 'fxGreen', {short: 'Green'})}
+                        {this.propScrub(g, 'fxBlue', {short: 'Blue'})}
+                        {this.propScrub(g, 'fxOpaque', {short: 'Opaque', tip: 'Makes see-through pixels solid, like the opaque effect in Looks'})}
+                    </div>
+                    {this.propColor(g, 'tint', 'Tint')}
+                    {this.propSelect(g, 'blendMode', 'Blend', BLEND_MODES)}
+                    <Row$1 color={TD.fxCustom.color} label="CSS filter">
+                        <TextField
+                            className={styles.grow}
+                            placeholder="blur(2px)"
+                            value={String(cssFilter || '')}
+                            onCommit={this.h('cssFilter', v => st.mutate('Set CSS filter',
+                                () => this.put(g, 'fxCustom', this.editTime(g), v.trim(), {ease: 'Step'})))}
+                        />
+                    </Row$1>
+                </Section>
+                <Section badge={this.animatedCount(g, DISTORT_TRACKS)} title="Distort">
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'fxPixelate', {short: 'Pixel'})}
+                        {this.propScrub(g, 'fxMosaic', {short: 'Mosaic'})}
+                        {this.propScrub(g, 'fxMosaicX', {short: 'Mos X'})}
+                        {this.propScrub(g, 'fxMosaicY', {short: 'Mos Y'})}
+                        {this.propScrub(g, 'fxWhirl', {short: 'Whirl'})}
+                        {this.propScrub(g, 'fxFisheye', {short: 'Fisheye'})}
+                        {this.propScrub(g, 'fxChromaticX', {short: 'RGB X'})}
+                        {this.propScrub(g, 'fxChromaticY', {short: 'RGB Y'})}
+                        {this.propScrub(g, 'fxRepeatX', {short: 'Rep X', step: 0.1, tip: 'Repeat X (tiles the costume)'})}
+                        {this.propScrub(g, 'fxRepeatY', {short: 'Rep Y', step: 0.1, tip: 'Repeat Y (tiles the costume)'})}
+                    </div>
+                </Section>
+                <Section badge={this.animatedCount(g, BOIL_TRACKS)} title="Line boil">
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'boilAmount', {short: 'Amount', step: 0.25, tip: 'How far the lines wobble'})}
+                        {this.propScrub(g, 'boilFreq', {short: 'Speed', step: 0.5, tip: 'New wobbles per second'})}
+                        {this.propScrub(g, 'boilSmooth', {short: 'Smooth', tip: '0 snaps to each new wobble, 100 blends between them'})}
+                    </div>
+                </Section>
+                {this.shaderSection(g)}
+                {this.deformSection(g)}
+                <Section badge={this.animatedCount(g, STYLE_TRACKS)} title="Style">
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'glowSize', {short: 'Glow'})}
+                        {this.propScrub(g, 'glowStrength', {short: 'Strength'})}
+                    </div>
+                    {this.propColor(g, 'glowColor', 'Glow color')}
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'outlineWidth', {short: 'Outline', step: 0.25})}
+                    </div>
+                    {this.propColor(g, 'outlineColor', 'Outline color')}
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'shadowX', {short: 'Shad X'})}
+                        {this.propScrub(g, 'shadowY', {short: 'Shad Y'})}
+                        {this.propScrub(g, 'shadowBlur', {short: 'Blur'})}
+                        {this.propScrub(g, 'shadowAlpha', {short: 'Alpha'})}
+                    </div>
+                    {this.propColor(g, 'shadowColor', 'Shadow color')}
+                    <div className={styles.grid2}>
+                        {this.propScrub(g, 'motionBlur', {short: 'Motion', tip: 'Motion blur (shutter, % of two frames)'})}
+                    </div>
+                </Section>
                 <Section badge={this.animatedCount(g, LAYER_TRACKS)} title="Layer">
                     <Row$1 color={TD.relativeTo.color} label="Parent">
                         <Dropdown
@@ -1117,65 +1424,6 @@ class Inspector extends React.Component {
                         {this.propScrub(g, 'zIndex', {short: 'Z', step: 0.2, precision: 0, tip: 'Higher Z draws further back'})}
                     </div>
                 </Section>
-                <Section badge={this.animatedCount(g, EFFECT_TRACKS)} title="Effects">
-                    <div className={styles.grid2}>
-                        {this.propScrub(g, 'fxColor', {short: 'Color'})}
-                        {this.propScrub(g, 'fxBrightness', {short: 'Bright'})}
-                        {this.propScrub(g, 'fxGhost', {short: 'Ghost'})}
-                        {this.propScrub(g, 'fxPixelate', {short: 'Pixel'})}
-                        {this.propScrub(g, 'fxMosaic', {short: 'Mosaic'})}
-                        {this.propScrub(g, 'fxMosaicX', {short: 'Mos X'})}
-                        {this.propScrub(g, 'fxMosaicY', {short: 'Mos Y'})}
-                        {this.propScrub(g, 'fxWhirl', {short: 'Whirl'})}
-                        {this.propScrub(g, 'fxFisheye', {short: 'Fisheye'})}
-                        {this.propScrub(g, 'fxChromaticX', {short: 'RGB X'})}
-                        {this.propScrub(g, 'fxChromaticY', {short: 'RGB Y'})}
-                    </div>
-                    {this.propColor(g, 'tint', 'Tint')}
-                    {this.propSelect(g, 'blendMode', 'Blend', BLEND_MODES)}
-                    <Row$1 color={TD.fxCustom.color} label="CSS filter">
-                        <TextField
-                            className={styles.grow}
-                            placeholder="blur(2px)"
-                            value={String(cssFilter || '')}
-                            onCommit={this.h('cssFilter', v => st.mutate('Set CSS filter',
-                                () => setKey(g, 'fxCustom', this.editTime(g), v.trim(), {ease: 'Step'})))}
-                        />
-                    </Row$1>
-                    <Row$1>
-                        <ToolButton
-                            danger
-                            icon="trash"
-                            title="Remove every effect track of this part"
-                            onClick={this.h('clearEffects', () => st.mutate('Clear effects', () => {
-                                for (const k of EFFECT_TRACKS) delete g.tracks[k];
-                            }))}
-                        >
-                            {'Clear effects'}
-                        </ToolButton>
-                    </Row$1>
-                </Section>
-                <Section badge={this.animatedCount(g, STYLE_TRACKS)} title="Style">
-                    <div className={styles.grid2}>
-                        {this.propScrub(g, 'glowSize', {short: 'Glow'})}
-                        {this.propScrub(g, 'glowStrength', {short: 'Strength'})}
-                    </div>
-                    {this.propColor(g, 'glowColor', 'Glow color')}
-                    <div className={styles.grid2}>
-                        {this.propScrub(g, 'outlineWidth', {short: 'Outline', step: 0.25})}
-                    </div>
-                    {this.propColor(g, 'outlineColor', 'Outline color')}
-                    <div className={styles.grid2}>
-                        {this.propScrub(g, 'shadowX', {short: 'Shadow X'})}
-                        {this.propScrub(g, 'shadowY', {short: 'Shadow Y'})}
-                        {this.propScrub(g, 'shadowBlur', {short: 'Blur'})}
-                        {this.propScrub(g, 'shadowAlpha', {short: 'Opacity'})}
-                    </div>
-                    {this.propColor(g, 'shadowColor', 'Shadow color')}
-                    <div className={styles.grid2}>
-                        {this.propScrub(g, 'motionBlur', {short: 'Motion blur', tip: 'Motion blur (shutter, % of two frames)'})}
-                    </div>
-                </Section>
                 <Section badge={this.animatedCount(g, MASK_TRACKS)} title="Mask">
                     {this.propSelect(g, 'maskSource', 'Mask',
                         [{value: '', label: 'none'}, ...others.map(o => ({value: o.name, label: o.name}))])}
@@ -1188,7 +1436,7 @@ class Inspector extends React.Component {
                         {this.propScrub(g, 'pivotX', {short: 'Pivot X'})}
                         {this.propScrub(g, 'pivotY', {short: 'Pivot Y'})}
                         {this.propScrub(g, 'padding',
-                            {short: 'Padding', tip: 'Extra room around the costume for effects like whirl'})}
+                            {short: 'Pad', tip: 'Extra room around the costume for effects like whirl'})}
                     </div>
                     <div className={styles.groupLabel}>{'Afterimage'}</div>
                     <div className={styles.grid2}>
@@ -1210,6 +1458,18 @@ class Inspector extends React.Component {
                         {this.nineField(g, 't', 'T')}
                         {this.nineField(g, 'b', 'B')}
                     </div>
+                    <Row$1>
+                        <ToolButton
+                            danger
+                            icon="trash"
+                            title="Remove every color, distort and line boil track of this part"
+                            onClick={this.h('clearEffects', () => st.mutate('Clear effects', () => {
+                                for (const o of this.many(g)) for (const k of [...COLOR_TRACKS, ...DISTORT_TRACKS, ...BOIL_TRACKS]) delete o.tracks[k];
+                            }))}
+                        >
+                            {'Clear effects'}
+                        </ToolButton>
+                    </Row$1>
                 </Section>
             </React.Fragment>
         );
@@ -1249,6 +1509,14 @@ class Inspector extends React.Component {
                         checked={!!d.infinite}
                         title="Endless: no fixed length (for live or expression-driven animations)"
                         onChange={this.h('anim:endless', v => st.mutate('Endless', () => { d.infinite = v; }))}
+                    />
+                </Row$1>
+                <Row$1 label="True bitmap size">
+                    <span className={styles.grow} />
+                    <Switch
+                        checked={!!d.trueBitmapSize}
+                        title="Bitmap costumes show at the same size they are on the stage. Older animations drew them twice as big"
+                        onChange={this.h('anim:bitmaps', v => st.mutate('True bitmap size', () => { d.trueBitmapSize = v; }))}
                     />
                 </Row$1>
                 <Row$1>
@@ -1383,7 +1651,7 @@ class Inspector extends React.Component {
         const g = st.primaryGroup;
         const keys = st.selectedKeyInfos();
         let title = 'Animation';
-        if (g) title = g.name;
+        if (g) title = st.selGroups.size > 1 && st.selGroups.has(g.name) ? `${g.name} + ${st.selGroups.size - 1} more` : g.name;
         else if (keys.length) title = 'Keyframes';
         return (
             <div className={styles.inspector}>
@@ -1423,6 +1691,7 @@ class PartsList extends React.Component {
             const ed = this.props.ed;
             showMenu([
                 {label: 'Part from a costume…', icon: 'sprite', action: () => ed.addPartDialog()},
+                ...ed.objectMenu(),
                 {label: 'Upload images as parts…', icon: 'image',
                     action: () => pickFiles('image/*', true).then(fs => fs.length && addImagesAsParts(ed, fs, 0, 0))},
                 {label: 'Import a part file (.ks5group, .ks4group…)', icon: 'import', action: () => ed.cmd('importParts')}
@@ -1473,6 +1742,7 @@ class PartsList extends React.Component {
         const selected = st.selGroups.has(g.name);
         const parent = staticParent(g);
         let details = g.spriteName === THIS_SPRITE ? 'this sprite' : g.spriteName;
+        if (g.kind) details = {text: 'text', particles: 'particles', media: 'image / video'}[g.kind];
         if (parent) details = `in ${parent}`;
         const thumb = ed.costumeThumbForGroup(g);
         const drop = this.state.drop && this.state.drop.name === g.name ? this.state.drop.mode : null;
@@ -1512,7 +1782,8 @@ class PartsList extends React.Component {
                 })}
                 onDragStart={this.h(`${g.name}:onDragStart`, e => {
                     e.dataTransfer.setData(PART_TYPE, g.name);
-                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData(PARTS_MIME, JSON.stringify(ed.partsPayload(g.name)));
+                    e.dataTransfer.effectAllowed = 'copyMove';
                     this.setState({dragging: g.name});
                 })}
                 onDrop={this.h(`${g.name}:onDrop`, e => {
@@ -1833,12 +2104,6 @@ class AnimationEditor extends React.Component {
                 return (
             <div className={styles.canvasControls}>
                 <div className={styles.buttonGroup}>
-                    <ToolButton
-                        icon="image"
-                        on={!!this.state.drawMode}
-                        title="Draw (experimental): draw vector frames right into the animation"
-                        onClick={this.h('drawMode', () => this.setState({drawMode: !this.state.drawMode}))}
-                    />
                     <OnionControls ed={ed} />
                     <GhostControls ed={ed} />
                     <GridControls ed={ed} />

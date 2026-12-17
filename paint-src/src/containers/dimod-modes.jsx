@@ -346,6 +346,7 @@ const ENTRIES = [
     ['lineProfile', s => s.dimodBrush.lineProfile, v => setBrushOption('lineProfile', v)],
     ['lineStyle', s => s.dimodBrush.lineStyle, v => setBrushOption('lineStyle', v)],
     ['lassoSmoothing', s => s.dimodBrush.lassoSmoothing, v => setBrushOption('lassoSmoothing', v)],
+    ['warpGrid', s => s.dimodBrush.warpGrid, v => setBrushOption('warpGrid', v)],
     ['panel', s => s.dimodPanels.open, v => setPanel(v)]
 ];
 class DimodSettingsSync extends React.Component {

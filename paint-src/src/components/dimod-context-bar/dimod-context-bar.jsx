@@ -16,6 +16,7 @@ import {AlignReferences, SelectStyles, WandMatches, applyBitmapEffect} from '../
 import {isBitmap} from '../../lib/format';
 import {selectStyleMessage, handMessages} from '../dimod-widgets.jsx';
 import {mirrorMessages, gradientMessages, polygonMessages} from '../../containers/dimod-modes.jsx';
+import {warpMessages} from '../../containers/warp-mode.jsx';
 import {
     loadSettings,
     saveSettings,
@@ -656,6 +657,16 @@ const messages = defineMessages({
         description: 'Button that removes every mirror line',
         id: 'paint.contextBar.clearMirrors'
     },
+    warpGrid: {
+        defaultMessage: 'Grid',
+        description: 'Label for the warp tool grid size picker',
+        id: 'paint.contextBar.warpGrid'
+    },
+    warpHint: {
+        defaultMessage: 'Drag the dots to bend the selection, or everything if nothing is selected',
+        description: 'Hint shown while the warp tool is active',
+        id: 'paint.contextBar.warpHint'
+    },
     mirrorHint: {
         defaultMessage: 'Drag to add a line · drag dots to move or turn · Del removes · centres snap to the middle',
         description: 'Hint shown while the mirror tool is active',
@@ -736,6 +747,7 @@ const TOOL_NAMES = {
     [Modes.ARROW]: toolMessages.arrow,
     [Modes.HAND]: handMessages.hand,
     [Modes.MIRROR]: mirrorMessages.mirror,
+    [Modes.WARP]: warpMessages.warp,
     [Modes.POLYGON]: polygonMessages.polygon,
     [Modes.BIT_POLYGON]: polygonMessages.polygon,
     [Modes.LASSO_SHAPE]: polygonMessages.lassoShape,
@@ -2047,6 +2059,25 @@ const DimodContextBarInner = props => {
             </div>
         );
         break;
+    case Modes.WARP:
+        content = (
+            <div className={styles.options}>
+                <Field label={f(messages.warpGrid)}>
+                    <div className={styles.chips}>
+                        {[2, 3, 4].map(n => (
+                            <button
+                                className={classNames(styles.chip, styles.chipWide,
+                                    {[styles.chipActive]: props.warpGrid === n})}
+                                key={n}
+                                onClick={() => props.onBrushOption('warpGrid', n)}
+                            >{`${n}×${n}`}</button>
+                        ))}
+                    </div>
+                </Field>
+                <Hint>{f(messages.warpHint)}</Hint>
+            </div>
+        );
+        break;
     case Modes.HAND:
     case Modes.BIT_HAND:
         content = <Hint>{f(messages.handHint)}</Hint>;
@@ -2171,6 +2202,7 @@ DimodContextBarInner.propTypes = {
     lineStyle: PropTypes.object,
     onApplyLineStyle: PropTypes.func,
     lassoSmoothing: PropTypes.number,
+    warpGrid: PropTypes.number,
     onRotate: PropTypes.func,
     onFlipVertical: PropTypes.func,
     onGroup: PropTypes.func,

@@ -42,6 +42,7 @@ const partBox = (ctx, compiled, pose, bindings, gi, styled) => {
             for (const sh of d.filter.shadows) after += Math.abs(sh.x) + Math.abs(sh.y) + ((sh.blur || 0) * 2);
         }
     }
+    local += d.warpPad || 0;
     const [A, B, C, D, E, F] = d.canvas;
     const mx = local / d.boxPx[0];
     const my = local / d.boxPx[1];
@@ -704,7 +705,9 @@ const PART_PROPS = [
     ['brightness effect', 'fxBrightness'], ['ghost effect', 'fxGhost'], ['pixelate effect', 'fxPixelate'],
     ['mosaic effect', 'fxMosaic'], ['mosaic x', 'fxMosaicX'], ['mosaic y', 'fxMosaicY'], ['whirl effect', 'fxWhirl'], ['fisheye effect', 'fxFisheye'],
     ['glow size', 'glowSize'], ['outline width', 'outlineWidth'], ['tint', 'tint'], ['visible', 'visible'],
-    ['z-order', 'zIndex'], ['costume', 'costume']
+    ['z-order', 'zIndex'], ['costume', 'costume'], ['text', 'text'], ['font', 'font'], ['font size', 'fontSize'],
+    ['text color', 'textColor'], ['particle rate', 'pRate'], ['particle speed', 'pSpeed'], ['particle size', 'pSize'],
+    ['particle color', 'pColor'], ['particle direction', 'pDir'], ['media asset', 'mediaAsset'], ['media speed', 'mediaSpeed']
 ];
 const PART_PROP_KEYS = new Set(PART_PROPS.map(p => p[1]));
 const PART_READ_PROPS = PART_PROPS.concat(ALL_TRACKS.filter(k => !PART_PROP_KEYS.has(k))
@@ -964,7 +967,7 @@ const installPrimitives = (runtime, host) => {
         if (key === 'costume') {
             const n = parseFloat(v);
             v = !isNaN(n) && String(v).trim() === String(n) ? n : String(v);
-        } else if (key === 'tint') { v = typeof v === 'string' && v.startsWith('#') ? parseInt(v.slice(1), 16) : num(v); } else {
+        } else if (TD[key].str) { v = String(v); } else if (TD[key].kind === 'color') { v = typeof v === 'string' && v.startsWith('#') ? parseInt(v.slice(1), 16) : num(v); } else {
             v = Number(v);
             if (!Number.isFinite(v)) return;
         }

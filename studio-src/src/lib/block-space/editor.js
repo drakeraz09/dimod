@@ -1,6 +1,6 @@
 import {findBlockspaces, applyEdits, OPCODES, TWEEN_PROPERTIES, argInputName, EASING_NAMES, WORLD_BUILT_IN_NAMES, TARGET_BUILT_IN_NAMES, extensionTypes, TargetApi, WorldApi, commonExports, transformModule} from './runtime';
 import {askConfirm} from '../dimod-ui';
-import {getDimodToken} from '../dimod-project';
+import {getDimodToken, runAsRemote} from '../dimod-project';
 import Variable from 'scratch-vm/src/engine/variable';
 import {animationsOf} from '../dimod-animation/runtime';
 const apiTypes = `
@@ -936,6 +936,17 @@ declare class TargetApi {
      */
     readonly iris: IrisApi;
     /**
+     * A shader on this sprite: a preset ("wobble", "glow"...), a name from world.shaders.define(),
+     * or GLSL with a \`vec4 effect(vec4 color, vec2 uv)\` function. null turns it off.
+     * @example me.shader = "glow"; me.uniforms.tint = "#ff66cc"
+     */
+    shader: string | null;
+    /**
+     * Values for the shader's uniforms, by name. Numbers, [x, y] arrays or "#rrggbb" colors.
+     * @example me.uniforms.amount = 2
+     */
+    readonly uniforms: {[name: string]: number | number[] | string};
+    /**
      * This sprite's blockspace by id, to run its blocks from other code.
      * @example enemy.run(enemy.blockspace("hurt"), 5)   // as enemy
      * @example me.run(enemy.blockspace("hurt"), 5)      // enemy's blocks, as me
@@ -1054,6 +1065,10 @@ declare class WorldApi {
     // ---- assets
     /** The project's files (the Assets tab). */
     readonly assets: AssetsApi;
+
+    // ---- shaders
+    /** Sprite shaders you name yourself, plus a shader over the whole stage. */
+    readonly shaders: ShaderApi;
 
     // ---- animations
     /** An animation from a value or "Sprite/name" (world has none of its own). */
@@ -1191,6 +1206,28 @@ interface PositionFields {
  * sprites the normal way (a variable, me.hold(), a world value) instead of naming it.
  * @example const heart = await Skin.fromURL("https://example.com/heart.png"); me.skin = heart;
  */
+/** world.shaders */
+declare class ShaderApi {
+    /**
+     * Saves GLSL under a name, so sprites can use it with me.shader = "name".
+     * Throws if it doesn't compile, with the line that broke.
+     * @example world.shaders.define("melt", \`vec4 effect(vec4 color, vec2 uv) { return pixel(uv - vec2(0.0, sin(uv.x * 9.0 + time) * 0.02)); }\`)
+     */
+    define(name: string, code: string): string;
+    /**
+     * A shader over the whole stage, after everything's drawn. Same kinds of values as me.shader.
+     * @example world.shaders.screen = "crt"
+     */
+    screen: string | null;
+    /** The screen shader's uniforms. @example world.shaders.uniforms.amount = 0.5 */
+    readonly uniforms: {[name: string]: number | number[] | string};
+    /** "wobble", "wave", "glow", "outline", "chromatic", "glitch", "rainbow", "heat", "pixelate", "invert", "grayscale", "crt", "vignette", "mosh", "jpeg", "shake" */
+    readonly presets: string[];
+    /** Names you've defined, plus the project's shaders from the shader manager */
+    readonly names: string[];
+    /** The last compile error, "" if the last one was fine */
+    readonly error: string;
+}
 declare class Skin {
     private constructor();
     /** Fetches \`url\` and makes a Skin from it - an SVG (by its Content-Type/content) or a bitmap. */
@@ -1569,7 +1606,15 @@ const installBlockspaceCollab = vm => {
     if (!host || typeof window === 'undefined') return;
     const session = Math.random().toString(36)
         .slice(2);
-    const edited = new Set();
+    const vers = new Map();
+    const bys = new Map();
+    const peers = new Map();
+    const verOf = id => vers.get(id) || 0;
+    const seen = (id, v, by) => {
+        v = Number(v) || 0;
+        if (v > verOf(id)) { vers.set(id, v); bys.set(id, by); }
+    };
+    const tick = id => { vers.set(id, verOf(id) + 1); bys.set(id, session); return verOf(id); };
     const hashTimers = new Map();
     let attached = null;
     let off = null;
@@ -1591,7 +1636,7 @@ const installBlockspaceCollab = vm => {
     };
     const sendState = (target, reason) => {
         const dimod = stateOf(target);
-        if (dimod) send('blockspace-state', {targetId: target.id, name: target.getName(), dimod, reason});
+        if (dimod) send('blockspace-state', {targetId: target.id, name: target.getName(), dimod, reason, ver: verOf(target.id), by: bys.get(target.id)});
     };
     const hashSoon = targetId => {
         clearTimeout(hashTimers.get(targetId));
@@ -1599,13 +1644,13 @@ const installBlockspaceCollab = vm => {
             hashTimers.delete(targetId);
             const target = vm.runtime.getTargetById(targetId);
             if (target && target.sprite.dimod) {
-                send('blockspace-hash', {targetId, name: target.getName(), hash: hash(target.sprite.dimod.source), age: Date.now() - joinedAt});
+                send('blockspace-hash', {targetId, name: target.getName(), hash: hash(target.sprite.dimod.source), ver: verOf(targetId), by: bys.get(targetId), age: Date.now() - joinedAt});
             }
         }, HASH_DELAY_MS));
     };
     localEdit = (targetId, changes, previous) => {
         if (applyingRemote) return;
-        edited.add(targetId);
+        const ver = tick(targetId);
         const target = vm.runtime.getTargetById(targetId);
         const out = [...changes].sort((a, b) => b.rangeOffset - a.rangeOffset).map(change => {
             const offset = change.rangeOffset;
@@ -1618,16 +1663,17 @@ const installBlockspaceCollab = vm => {
                 after: previous.slice(end, end + CONTEXT)
             };
         });
-        send('blockspace-delta', {targetId, name: target ? target.getName() : '', changes: out});
+        send('blockspace-delta', {targetId, name: target ? target.getName() : '', changes: out, ver});
         hashSoon(targetId);
     };
     vm.on('DIMOD_BLOCKSPACE_CHANGED', ({targetId, kind, id, payload}) => {
         const target = vm.runtime.getTargetById(targetId);
         if (!target) return;
-        edited.add(targetId);
+        if (kind === 'typed') return hashSoon(targetId);
+        tick(targetId);
         if (kind === 'payload') {
-            send('blockspace-payload', {targetId, name: target.getName(), id, payload});
-        } else if (kind !== 'typed') { sendState(target, kind); }
+            send('blockspace-payload', {targetId, name: target.getName(), id, payload, ver: verOf(targetId)});
+        } else sendState(target, kind);
         hashSoon(targetId);
     });
     const onDelta = msg => {
@@ -1636,6 +1682,7 @@ const installBlockspaceCollab = vm => {
         const model = editorModels && editorModels.get(target.id);
         let view = model ? model.getValue() : viewOf(target.sprite.dimod.source);
         const edits = [];
+        let lost = false;
         for (const change of msg.changes) {
             if (!change || typeof change.removed !== 'string' || typeof change.inserted !== 'string') continue;
             const at = locate(view, {
@@ -1644,10 +1691,14 @@ const installBlockspaceCollab = vm => {
                 before: String(change.before || ''),
                 after: String(change.after || '')
             });
-            if (at < 0) continue;
+            if (at < 0) { lost = true; continue; }
             edits.push({at, removed: change.removed, inserted: change.inserted});
             view = view.slice(0, at) + change.inserted + view.slice(at + change.removed.length);
         }
+        if (lost) {
+            vers.set(target.id, 0);
+            send('blockspace-state-request', {targetId: target.id, name: target.getName()});
+        } else seen(target.id, msg.ver, msg.author);
         if (!edits.length) return;
         if (model) {
             applyingRemote = true;
@@ -1668,25 +1719,54 @@ const installBlockspaceCollab = vm => {
             } finally { applyingRemote = false; }
             view = model.getValue();
         }
-        host.setSource(target, codeOf(view, target.sprite.dimod.source), {apply: false, remote: true});
+        runAsRemote(() => host.setSource(target, codeOf(view, target.sprite.dimod.source), {apply: false, remote: true}));
         vm.emit('DIMOD_BLOCKSPACE_SOURCE_CHANGED', {spriteName: target.getName(), remote: true});
         hashSoon(target.id);
     };
     const onState = msg => {
         const target = targetFor(msg);
         if (!target || !msg.dimod || typeof msg.dimod.source !== 'string') return;
+        vm.emit('DIMOD_BLOCKSPACE_FLUSH', target.id);
         const mine = stateOf(target);
-        if (mine && mine.complex === Boolean(msg.dimod.complex) && mine.source === msg.dimod.source) return;
-        if (msg.reason === 'join' && edited.has(target.id)) return;
-        host.applyRemote(target, msg.dimod);
+        const theirs = Number(msg.ver) || 0;
+        if (mine && mine.complex === Boolean(msg.dimod.complex) && mine.source === msg.dimod.source) return seen(target.id, theirs, msg.by);
+        if (theirs < verOf(target.id)) return;
+        if (theirs === verOf(target.id) && msg.reason !== 'repair' &&
+            !(msg.by === String(msg.author) && bys.get(target.id) !== session)) return;
+        runAsRemote(() => host.applyRemote(target, msg.dimod));
+        vers.set(target.id, theirs);
+        bys.set(target.id, msg.by);
         hashSoon(target.id);
     };
     const onHash = msg => {
         const target = targetFor(msg);
-        if (!target || !target.sprite.dimod || hashTimers.has(target.id)) return;
-        if (msg.hash === hash(target.sprite.dimod.source)) return;
-        // Same rule as animations (lib/dimod-animation/index.js pushesRepair): a tab that just
-        // (re)connected takes the copy of one that stayed, instead of a coin flip on session ids
+        if (!target || !target.sprite.dimod) return;
+        if (!peers.has(target.id)) peers.set(target.id, new Map());
+        const room = peers.get(target.id);
+        room.set(String(msg.author), {hash: msg.hash, at: Date.now()});
+        if (hashTimers.has(target.id)) return;
+        const own = hash(target.sprite.dimod.source);
+        if (msg.hash === own) return seen(target.id, msg.ver, msg.by);
+        const theirs = Number(msg.ver) || 0;
+        if (theirs !== verOf(target.id)) {
+            if (theirs < verOf(target.id)) sendState(target, 'repair');
+            return;
+        }
+        const iMade = bys.get(target.id) === session;
+        if (iMade !== (msg.by === String(msg.author))) {
+            if (iMade) sendState(target, 'repair');
+            return;
+        }
+        let us = 1, them = 0;
+        room.forEach((p, who) => {
+            if (Date.now() - p.at > 120000) room.delete(who);
+            else if (p.hash === own) us++;
+            else if (p.hash === msg.hash) them++;
+        });
+        if (us !== them) {
+            if (us > them) sendState(target, 'repair');
+            return;
+        }
         const theirAge = Number(msg.age);
         if (Number.isFinite(theirAge)) {
             const meNew = Date.now() - joinedAt < SETTLE_MS;
@@ -1715,7 +1795,8 @@ const installBlockspaceCollab = vm => {
             break;
         case 'blockspace-state-request':
             vm.runtime.targets.forEach(target => {
-                if (target.isOriginal && target.sprite.dimod) sendState(target, 'join');
+                if (target.isOriginal && target.sprite.dimod && verOf(target.id) &&
+                    (!msg.targetId || msg.targetId === target.id || msg.name === target.getName())) sendState(target, 'join');
             });
             break;
         case 'blockspace-state':
@@ -1727,7 +1808,9 @@ const installBlockspaceCollab = vm => {
         case 'blockspace-payload': {
             const target = targetFor(msg);
             if (target && typeof msg.id === 'string') {
-                host.applyRemotePayload(target, msg.id, msg.payload);
+                vm.emit('DIMOD_BLOCKSPACE_FLUSH', target.id);
+                runAsRemote(() => host.applyRemotePayload(target, msg.id, msg.payload));
+                seen(target.id, msg.ver, msg.author);
                 hashSoon(target.id);
             }
             break;

@@ -11,6 +11,7 @@ import uid from 'scratch-vm/src/util/uid';
 import compatBlocks from 'scratch-vm/src/compiler/compat-blocks';
 import RenderedTarget from 'scratch-vm/src/sprites/rendered-target';
 import Sprite from 'scratch-vm/src/sprites/sprite';
+import {shadersOf, PRESETS as SHADER_PRESETS} from '../dimod-shaders';
 const REGEX_AFTER = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case',
     'do', 'else', 'yield', 'await']);
 const CONTINUES = new Set(['.', '?', ':', '+', '-', '*', '/', '%', '=', '<', '>', '&', '|', '^', ',']);
@@ -2802,6 +2803,16 @@ class TargetApi {
         if (!this._iris) Object.defineProperty(this, '_iris', {value: new IrisApi(this._owner, this._target)});
         return this._iris;
     }
+    get shader () {
+        const s = shadersOf(this._target.runtime).spriteOf(this._target);
+        return s ? s.name || s.code : null;
+    }
+    set shader (thing) {
+        this._alive();
+        if (this._target.isStage) throw new TypeError('The stage can\'t have a sprite shader, use world.shaders.screen');
+        shadersOf(this._target.runtime).setSprite(this._target, thing);
+    }
+    get uniforms () { return shadersOf(this._target.runtime).uniformsOf(this._target); }
     get extensions () {
         if (!this._extensions) { Object.defineProperty(this, '_extensions', {value: extensionsApi(this._owner, this._target)}); }
         return this._extensions;
@@ -4181,6 +4192,21 @@ class WorldApi {
     get assets () {
         if (!this._assets) this._assets = assetsApi(this._owner);
         return this._assets;
+    }
+    get shaders () {
+        const owner = this._owner, engine = shadersOf(owner.runtimeHost.runtime);
+        if (!this._shaders) {
+            this._shaders = {
+                define: (name, code) => { owner.assertAlive(); return engine.define(name, code); },
+                get screen () { return engine.screen ? engine.screen.name || engine.screen.code : null; },
+                set screen (thing) { owner.assertAlive(); engine.setScreen(thing); },
+                get uniforms () { return engine.screenUniforms; },
+                get presets () { return Object.keys(SHADER_PRESETS); },
+                get names () { return [...new Set([...engine.library.keys(), ...engine.named.keys()])]; },
+                get error () { return engine.error; }
+            };
+        }
+        return this._shaders;
     }
     animation (thing) { return animationOf(this._owner, null, thing); }
     get animations () {

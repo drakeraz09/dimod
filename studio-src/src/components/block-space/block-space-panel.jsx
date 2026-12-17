@@ -1762,7 +1762,12 @@ const modelFor = (targetId, text) => {
     previousText.set(targetId, model.getValue());
     return model;
 };
-setEditorModels({get: targetId => { const model = models.get(targetId); return model && !model.isDisposed() ? model : null; }});
+let livePanel = null;
+setEditorModels({get: targetId => {
+    const model = models.get(targetId);
+    return model && !model.isDisposed() && livePanel && livePanel.editor && !livePanel.state.showData &&
+        livePanel.editor.getModel() === model ? model : null;
+}});
 class BlockSpacePanel extends React.Component {
     constructor (props) {
         super(props);
@@ -1811,6 +1816,8 @@ class BlockSpacePanel extends React.Component {
         this.offFullscreen = onFullscreenChange(this.handleFullscreenChange);
         markSeen(this.props.editingTargetId);
         this.props.vm.on('DIMOD_BLOCKSPACE_SOURCE_CHANGED', this.handleSourceChanged);
+        this.onFlush = id => id === this.props.editingTargetId && this.flushReload(id);
+        this.props.vm.on('DIMOD_BLOCKSPACE_FLUSH', this.onFlush);
         this.props.vm.on('DIMOD_BLOCKSPACE_TESTS', this.handleTestsChanged);
         this.props.vm.on('targetsUpdate', this.handleProjectChanged);
         this.props.vm.on('EXTENSION_ADDED', this.handleProjectChanged);
@@ -1844,6 +1851,7 @@ class BlockSpacePanel extends React.Component {
         setDefinitionSource(null);
         setPropertyEditorSource(null);
         this.props.vm.off('DIMOD_BLOCKSPACE_SOURCE_CHANGED', this.handleSourceChanged);
+        this.props.vm.off('DIMOD_BLOCKSPACE_FLUSH', this.onFlush);
         this.props.vm.off('DIMOD_BLOCKSPACE_TESTS', this.handleTestsChanged);
         this.props.vm.off('targetsUpdate', this.handleProjectChanged);
         this.props.vm.off('EXTENSION_ADDED', this.handleProjectChanged);
@@ -1855,6 +1863,7 @@ class BlockSpacePanel extends React.Component {
         clearTimeout(this.savedTimer);
         this.flushReload(this.props.editingTargetId);
         this.disposeEditorExtras();
+        if (livePanel === this) livePanel = null;
         if (this.editor) this.editor.dispose();
         this.editor = null;
     }
@@ -1870,6 +1879,7 @@ class BlockSpacePanel extends React.Component {
         if (this.editor) { this.disposeEditorExtras(); this.editor.dispose(); this.editor = null; }
         node.innerHTML = '';
         registerTypes();
+        livePanel = this;
         this.editor = monaco.editor.create(node, {
             automaticLayout: true,
             minimap: {enabled: false},

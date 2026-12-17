@@ -1,4 +1,5 @@
 import {installTileMapsVM} from './dimod-tilemaps.js';
+import {installShadersVM} from './dimod-shader-blocks.js';
 import {installBasicParticlesVM} from './dimod-particles.js';
 import log from './log';
 import {installClientBlocksVM} from './dimod-server-blocks';
@@ -22,7 +23,8 @@ import {
     patchMonitorsBeforeTargets,
     patchSpriteLookup,
     patchExtensionProxy,
-    patchBlockGraphIntegrity
+    patchBlockGraphIntegrity,
+    patchStableIds
 } from './dimod-vm';
 export {patchEmitWorkspaceUpdateGuard, patchExtensionStorageRoundTrip, patchMissingStage, patchMonitorsBeforeTargets, patchParseProjectOptionsGuard, patchSpriteLookup} from './dimod-vm';
 import {libraryAssetUrl} from './pm-library-url';
@@ -106,6 +108,7 @@ const patchVM = vm => {
     patchSpriteKeepsExtensionStorage(vm);
     patchServerCodeStorage(vm);
     patchMissingStage(vm);
+    patchStableIds(vm);
     patchSafeStop(vm);
     patchExtensionStorageRoundTrip(vm);
     patchEmitWorkspaceUpdateGuard(vm);
@@ -123,6 +126,7 @@ const patchVM = vm => {
     setAnimationMenuVM(vm);
     installBasicParticlesVM(vm);
     installTileMapsVM(vm);
+    installShadersVM(vm);
     installBlockSpaceBlocksVM(vm);
     installBlockspaceRuntime(vm);
     installScenesVM(vm);

@@ -1,4 +1,5 @@
 // dimod-animation is a port of KS4, my other project, moved into the studio
+import { kindBinding } from "./objects.js";
 const TD = {
   x: { label: "X", unit: "px", def: 0, kind: "num", color: "#e05555" },
   y: { label: "Y", unit: "px", def: 0, kind: "num", color: "#44cc77" },
@@ -55,7 +56,59 @@ const TD = {
   shadowAlpha: { label: "Shadow Alpha", unit: "%", def: 0, kind: "num", color: "#707070", fx: true, min: 0, max: 100 },
   shadowColor: { label: "Shadow Color", unit: "", def: 0x000000, kind: "color", color: "#606060", fx: true },
   motionBlur: { label: "Motion Blur", unit: "%", def: 0, kind: "num", color: "#77ddff", fx: true, min: 0, max: 100 },
+  fxSaturation: { label: "Saturation", unit: "", def: 0, kind: "num", color: "#ff99dd", fx: true, min: -100 },
+  fxRed: { label: "Red", unit: "", def: 0, kind: "num", color: "#ff5555", fx: true, min: -100, max: 100 },
+  fxGreen: { label: "Green", unit: "", def: 0, kind: "num", color: "#55dd77", fx: true, min: -100, max: 100 },
+  fxBlue: { label: "Blue", unit: "", def: 0, kind: "num", color: "#5599ff", fx: true, min: -100, max: 100 },
+  fxOpaque: { label: "Opaque", unit: "", def: 0, kind: "num", color: "#bbbbbb", fx: true, min: 0, max: 100 },
+  fxRepeatX: { label: "Repeat X", unit: "×", def: 1, kind: "num", color: "#99ccaa", fx: true, min: 0.01 },
+  fxRepeatY: { label: "Repeat Y", unit: "×", def: 1, kind: "num", color: "#77bb99", fx: true, min: 0.01 },
+  boilAmount: { label: "Line Boil", unit: "px", def: 0, kind: "num", color: "#e0a0ff", fx: true, min: 0 },
+  boilFreq: { label: "Boil Speed", unit: "/s", def: 8, kind: "num", color: "#d090f0", fx: true, min: 0 },
+  boilSmooth: { label: "Boil Smoothness", unit: "%", def: 0, kind: "num", color: "#c080e0", fx: true, min: 0, max: 100 },
+  warp: { label: "Deform", unit: "", def: null, kind: "mesh", color: "#55ddbb" },
+  text: { label: "Text", unit: "", def: "Text", kind: "disc", str: true, color: "#f2f2f2", obj: "text" },
+  font: { label: "Font", unit: "", def: "Sans Serif", kind: "disc", str: true, color: "#d6c4ff", obj: "text" },
+  fontSize: { label: "Font Size", unit: "px", def: 32, kind: "num", color: "#c3a6ff", min: 1, obj: "text" },
+  textColor: { label: "Text Color", unit: "", def: 0x000000, kind: "color", color: "#b08cff", obj: "text" },
+  textAlign: { label: "Align", unit: "", def: "center", kind: "disc", str: true, color: "#9d72f5", obj: "text" },
+  lineHeight: { label: "Line Height", unit: "%", def: 120, kind: "num", color: "#8a5ae6", obj: "text" },
+  letterSpacing: { label: "Letter Spacing", unit: "px", def: 0, kind: "num", color: "#7a48d6", obj: "text" },
+  textWrap: { label: "Wrap Width", unit: "px", def: 0, kind: "num", color: "#6a38c6", min: 0, obj: "text" },
+  textBold: { label: "Bold", unit: "", def: 0, kind: "disc", bool: true, color: "#c9a2ff", obj: "text" },
+  textItalic: { label: "Italic", unit: "", def: 0, kind: "disc", bool: true, color: "#b791f0", obj: "text" },
+  pShape: { label: "Shape", unit: "", def: "circle", kind: "disc", str: true, color: "#ffd27a", obj: "particles" },
+  pRate: { label: "Rate", unit: "/s", def: 20, kind: "num", color: "#ffc65c", min: 0, obj: "particles" },
+  pLife: { label: "Lifetime", unit: "s", def: 1.2, kind: "num", color: "#ffba3d", min: 0.01, obj: "particles" },
+  pSpeed: { label: "Speed", unit: "px/s", def: 120, kind: "num", color: "#ffae1f", obj: "particles" },
+  pDir: { label: "Direction", unit: "°", def: 0, kind: "num", color: "#ffa200", obj: "particles" },
+  pSpread: { label: "Spread", unit: "°", def: 60, kind: "num", color: "#f59600", min: 0, max: 360, obj: "particles" },
+  pGravity: { label: "Gravity", unit: "px/s²", def: 0, kind: "num", color: "#e88a00", obj: "particles" },
+  pSize: { label: "Size", unit: "px", def: 10, kind: "num", color: "#ffdf9e", min: 0, obj: "particles" },
+  pSizeEnd: { label: "End Size", unit: "px", def: 0, kind: "num", color: "#ffd385", min: 0, obj: "particles" },
+  pColor: { label: "Color", unit: "", def: 0xffcc33, kind: "color", color: "#ffcc33", obj: "particles" },
+  pColorEnd: { label: "End Color", unit: "", def: 0xff3366, kind: "color", color: "#ff3366", obj: "particles" },
+  pAlphaEnd: { label: "End Alpha", unit: "%", def: 0, kind: "num", color: "#ffe9bd", min: 0, max: 100, obj: "particles" },
+  pSpin: { label: "Spin", unit: "°/s", def: 0, kind: "num", color: "#ffb870", obj: "particles" },
+  pAreaW: { label: "Area W", unit: "px", def: 0, kind: "num", color: "#e8a060", min: 0, obj: "particles" },
+  pAreaH: { label: "Area H", unit: "px", def: 0, kind: "num", color: "#d89050", min: 0, obj: "particles" },
+  pSeed: { label: "Seed", unit: "", def: 1, kind: "disc", color: "#c88040", obj: "particles" },
+  pPrewarm: { label: "Prewarm", unit: "", def: 0, kind: "disc", bool: true, color: "#b87030", obj: "particles" },
+  mediaAsset: { label: "Asset", unit: "", def: "", kind: "disc", str: true, color: "#7ad0ff", obj: "media" },
+  mediaTime: { label: "Start At", unit: "s", def: 0, kind: "num", color: "#5cc0f5", obj: "media" },
+  mediaSpeed: { label: "Play Speed", unit: "%", def: 100, kind: "num", color: "#3eb0eb", obj: "media" },
+  mediaLoop: { label: "Loop", unit: "", def: 1, kind: "disc", bool: true, color: "#20a0e0", obj: "media" },
+  shader: { label: "Shader", unit: "", def: "", kind: "disc", str: true, color: "#13a89e" },
+  sh0: { label: "Shader Value 1", unit: "", def: 0, kind: "num", color: "#2fbfb3" },
+  sh1: { label: "Shader Value 2", unit: "", def: 0, kind: "num", color: "#27b3a7" },
+  sh2: { label: "Shader Value 3", unit: "", def: 0, kind: "num", color: "#1fa79b" },
+  sh3: { label: "Shader Value 4", unit: "", def: 0, kind: "num", color: "#179b8f" },
+  sh4: { label: "Shader Value 5", unit: "", def: 0, kind: "num", color: "#108f83" },
+  sh5: { label: "Shader Value 6", unit: "", def: 0, kind: "num", color: "#0a8377" },
+  shColor0: { label: "Shader Color 1", unit: "", def: 0, kind: "color", color: "#13a89e" },
+  shColor1: { label: "Shader Color 2", unit: "", def: 0, kind: "color", color: "#0b7f77" },
 };
+const OBJ_KINDS = ["text", "particles", "media"];
 const ALL_TRACKS = Object.keys(TD);
 const TRANSFORM_TRACKS = ["x", "y", "rotation", "scaleX", "scaleY", "skewX", "skewY", "flipX", "flipY", "alpha", "pivotX", "pivotY"];
 const PARENT_TRACKS = ["relativeTo", "followPos", "followRot", "followScale"];
@@ -209,6 +262,7 @@ function newAnim(opts = {}) {
     fps: 30,
     width: 480,
     height: 360,
+    trueBitmapSize: true,
     events: [],
     dataTracks: [],
     groups: [],
@@ -338,6 +392,8 @@ function normalizeGroup(g, taken) {
   if (g.tlCollapsed) out.tlCollapsed = true;
   if (g.color) out.color = String(g.color);
   if (Array.isArray(g.vectors)) out.vectors = g.vectors.map(normalizeVector);
+  if (OBJ_KINDS.includes(g.kind)) out.kind = g.kind;
+  if (g.warpGrid) out.warpGrid = { c: Math.max(1, Math.min(8, Math.round(+g.warpGrid.c) || 3)), r: Math.max(1, Math.min(8, Math.round(+g.warpGrid.r) || 3)) };
   if (g.nineSlice && typeof g.nineSlice === "object") {
     const n = g.nineSlice;
     out.nineSlice = { l: +n.l || 0, r: +n.r || 0, t: +n.t || 0, b: +n.b || 0 };
@@ -413,6 +469,7 @@ function normalizeAnim(a) {
     dataTracks: [],
     groups: [],
   };
+  if (a.trueBitmapSize) doc.trueBitmapSize = true;
   if (a.canvasOffsetX) doc.canvasOffsetX = +a.canvasOffsetX || 0;
   if (a.canvasOffsetY) doc.canvasOffsetY = +a.canvasOffsetY || 0;
   if (Array.isArray(a.events)) {
@@ -541,6 +598,7 @@ function bindingsFor(runtime, compiled, target, ownerSprite = null) {
   const list = compiled.groups.map((cg) => {
     const g = cg.src;
     if (Array.isArray(g.vectors)) return vectorBinding(runtime, g);
+    if (g.kind) return kindBinding(runtime, compiled, g);
     const sp = g.spriteName === THIS_SPRITE ? sprite : findGroupSprite(runtime, g);
     return bindingForSprite(sp);
   });
@@ -1105,6 +1163,7 @@ class CompiledGroup {
       const tr = tracks[key];
       this.str[key] = tr && tr.keyframes.length && !tr.muted ? new Sampler(tr, key) : null;
     }
+    this.warp = g.warpGrid && tracks.warp && tracks.warp.keyframes.length && !tracks.warp.muted ? new Sampler(tracks.warp, "warp") : null;
     const ct = tracks.costume;
     this.costume = ct && ct.keyframes.length && !ct.muted ? new Sampler(ct, "costume", null, noExpr) : null;
     if (this.costume && this.costume.kfExprs) for (const fx of this.costume.kfExprs) this.noteExpr(fx);
@@ -1128,6 +1187,7 @@ class PoseSet {
     this.costume = new Int32Array(n);
     this.blend = new Array(n).fill("source-over");
     this.filter = new Array(n).fill("");
+    this.warp = new Array(n).fill(null);
     this.parent = new Int32Array(n).fill(-1);
     this.mask = new Int32Array(n).fill(-1);
     this.order = new Int32Array(n);
@@ -1223,6 +1283,7 @@ class CompiledAnim {
       const mi = mn ? this.byName.get(String(mn)) : undefined;
       out.mask[gi] = mi === undefined || mi === gi ? -1 : mi;
       out.costume[gi] = this.resolveCostume(g, t, data, time, bindings ? bindings[gi] : null, ov);
+      out.warp[gi] = g.warp ? sampleMesh(g.warp, t) : null;
     }
     out.worldState.fill(0);
     for (let gi = 0; gi < n; gi++) resolveWorld(out, gi);
@@ -1236,6 +1297,7 @@ class CompiledAnim {
       for (let i = 0; i < n; i++) order[i] = arr[i];
     }
     out.t = t;
+    out.ovs = overrides;
     return out;
   }
   isVisible(out, gi) { return this.groups[gi].visible && out.num[gi * NUM_SLOTS + S_VIS] !== 0; }
@@ -1275,6 +1337,16 @@ class CompiledAnim {
   eventsBetween(prev, cur, cb) {
     for (const ev of this.events) if (ev.sec > prev && ev.sec <= cur) cb(ev.value, ev.sec);
   }
+}
+function sampleMesh(sm, t) {
+  const n = sm.n, i = sm.find(t);
+  if (i < 0) return sm.vals[0];
+  if (i >= n - 1) return sm.vals[n - 1];
+  const a = sm.vals[i], b = sm.vals[i + 1], ease = sm.eases[i + 1];
+  if (ease === STEP || !Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return a;
+  const span = sm.secs[i + 1] - sm.secs[i];
+  const k = span > 0 ? ease((t - sm.secs[i]) / span) : 1;
+  return a.map((v, j) => v + (b[j] - v) * k);
 }
 let evaluateOverridesEnabled = true;
 function setOverridesEnabled(v) { evaluateOverridesEnabled = !!v; }
@@ -1454,4 +1526,4 @@ class AnimStore {
   }
   setData(id, key, value) { const st = this.stateFor(id); st.data[key] = value; st.dataVersion++; }
 }
-export { ALL_TRACKS, AnimRecord, AnimStore, AnimValue, BLEND_MODES, CompiledAnim, DEFAULT_BEZ, DEG, DOC_VERSION, EASE, EASE_DIRS, EASE_FAMS, EPS_SEC, EXPR_COMPLETIONS, EXPR_HELP, EXPR_TRACKS, FX_TRACKS, MASK_TRACKS, NICHE_TRACKS, NUM_PROPS, NUM_SLOTS, PARENT_TRACKS, PoseSet, SLOT, STR_PROPS, STYLE_TRACKS, Sampler, TD, THIS_SPRITE, TRANSFORM_TRACKS, allKeyframeTimes, applyEase, base64ToBytes, bindingEpoch, bindingForSprite, bindingsFor, bumpBindingEpoch, bytesToBase64, checkExpr, clamp, compileExpr, cubicBezier, dataURLToBytes, deepClone, defaultEaseFor, displayName, downloadBlob, easeFnFor, evaluateOverridesEnabled, exprBody, findGroupSprite, formatTime, hexToInt, intToHex, intToRGB, isDiscrete, jitter, lastKeyframeTime, lerp, makeAnimId, makeKFID, newAnim, newGroup, noise, normalizeAnim, normalizeGroup, normalizeVector, vectorBounds, vectorSVG, parseAnim, parseCssColor, parseExpr, pickFiles, refreshGroupCostumeInfo, renameGroupRefs, resolveCostumeRef, sameSec, serializeAnim, setOverridesEnabled, splitEase, trackKeys, uniqueName };
+export { OBJ_KINDS, ALL_TRACKS, AnimRecord, AnimStore, AnimValue, BLEND_MODES, CompiledAnim, DEFAULT_BEZ, DEG, DOC_VERSION, EASE, EASE_DIRS, EASE_FAMS, EPS_SEC, EXPR_COMPLETIONS, EXPR_HELP, EXPR_TRACKS, FX_TRACKS, MASK_TRACKS, NICHE_TRACKS, NUM_PROPS, NUM_SLOTS, PARENT_TRACKS, PoseSet, SLOT, STR_PROPS, STYLE_TRACKS, Sampler, TD, THIS_SPRITE, TRANSFORM_TRACKS, allKeyframeTimes, applyEase, base64ToBytes, bindingEpoch, bindingForSprite, bindingsFor, bumpBindingEpoch, bytesToBase64, checkExpr, clamp, compileExpr, cubicBezier, dataURLToBytes, deepClone, defaultEaseFor, displayName, downloadBlob, easeFnFor, evaluateOverridesEnabled, exprBody, findGroupSprite, formatTime, hexToInt, intToHex, intToRGB, isDiscrete, jitter, lastKeyframeTime, lerp, makeAnimId, makeKFID, newAnim, newGroup, noise, normalizeAnim, normalizeGroup, normalizeVector, vectorBounds, vectorSVG, parseAnim, parseCssColor, parseExpr, pickFiles, refreshGroupCostumeInfo, renameGroupRefs, resolveCostumeRef, sameSec, serializeAnim, setOverridesEnabled, splitEase, trackKeys, uniqueName };

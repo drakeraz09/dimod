@@ -267,6 +267,7 @@ const ProjectFetcherHOC = function (WrappedComponent) {
                 ) {
                     projectUrl = `https://${projectUrl}`;
                 }
+                if (new URLSearchParams(location.search).get("cdn") === "lol") projectUrl = projectUrl.replaceAll("content.67jukes.org", "lol.dimod.org");
 
                 const projectHost = (() => {
                     try {

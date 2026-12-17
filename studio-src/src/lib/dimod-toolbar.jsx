@@ -428,6 +428,7 @@ class DimodToolbar extends React.Component {
         this.handleReloadWanted = this.handleReloadWanted.bind(this);
         this.handleTooOld = this.handleTooOld.bind(this);
         this.handleStorage = this.handleStorage.bind(this);
+        this.handleHands = e => { this._hands = e.type === 'pointerdown'; };
         this._knownUserIds = new Set();
         this._lastSavedManifest = null;
         this._jcrcs = null;
@@ -442,6 +443,7 @@ class DimodToolbar extends React.Component {
         window.addEventListener('pagehide', this.handlePageHide);
         window.addEventListener('online', this.handleOnline);
         window.addEventListener('storage', this.handleStorage);
+        for (const t of ['pointerdown', 'pointerup', 'pointercancel']) window.addEventListener(t, this.handleHands, true);
         document.addEventListener('visibilitychange', this.handlePageHide);
         window.addEventListener('dimod:toolbar-action', this.handleToolbarAction);
         document.addEventListener('mousedown', this.handleMoreOutside);
@@ -463,6 +465,7 @@ class DimodToolbar extends React.Component {
         window.removeEventListener('pagehide', this.handlePageHide);
         window.removeEventListener('online', this.handleOnline);
         window.removeEventListener('storage', this.handleStorage);
+        for (const t of ['pointerdown', 'pointerup', 'pointercancel']) window.removeEventListener(t, this.handleHands, true);
         document.removeEventListener('visibilitychange', this.handlePageHide);
         window.removeEventListener('dimod:toolbar-action', this.handleToolbarAction);
         document.removeEventListener('mousedown', this.handleMoreOutside);
@@ -584,6 +587,7 @@ class DimodToolbar extends React.Component {
         this._autoSaveMaxTimeout = null;
         if (this.state.autosaveOff) return;
         if (!window.vm || !window.vm.__dimodProjectFullyLoaded) return;
+        if (this._hands) { this._autoSaveTimeout = setTimeout(this.handleAutoSave, 700); return; }
         if (this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy' || this._autoSaveInFlight) {
             this._autoSaveTimeout = setTimeout(
                 this.handleAutoSave, AUTO_SAVE_DEBOUNCE_MS * this.saveIntervalScale(SAVE_SCALE_MAX));
@@ -596,9 +600,13 @@ class DimodToolbar extends React.Component {
         clearTimeout(this._autoSaveMaxTimeout);
         this._autoSaveMaxTimeout = null;
         clearTimeout(this._onwardSaveTimeout);
-        if (!window.vm || !window.vm.__dimodProjectFullyLoaded) return;
-        if (this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy' || this._autoSaveInFlight) {
-            this._onwardSaveTimeout = setTimeout(() => this.handleOnwardSave(), 1000);
+        if (!window.vm || !window.vm.__dimodProjectFullyLoaded || !hasUnsavedLocalEdits()) return;
+        const behind = !!window.dimodConverge && window.dimodConverge.behind();
+        if (!behind) this._behindSince = 0;
+        else if (!this._behindSince) this._behindSince = Date.now();
+        if (this._hands || this.state.saveStatus === 'busy' || this.state.publishStatus === 'busy' || this._autoSaveInFlight ||
+            (behind && Date.now() - this._behindSince < 30000)) {
+            this._onwardSaveTimeout = setTimeout(() => this.handleOnwardSave(), this._hands ? 700 : 1000);
             return;
         }
         this.performSave({isAuto: true, label: 'Onward save'});
@@ -790,7 +798,7 @@ class DimodToolbar extends React.Component {
     saveQueryString ({label, isAuto, isDiff, isJp, baseRevision}) {
         const qs = new URLSearchParams();
         qs.set('jpok', '1');
-        qs.set('cv', '4');
+        qs.set('cv', '5');
         if (isJp) qs.set('jp', '1');
         if (label) qs.set('label', label);
         if (isAuto) qs.set('auto', '1');
@@ -1298,7 +1306,11 @@ class DimodToolbar extends React.Component {
         }, 500);
     }
     handlePageHide (e) {
-        if (e && e.type === 'visibilitychange' && document.visibilityState !== 'hidden') { this.checkBuild(); return; }
+        if (e && e.type === 'visibilitychange' && document.visibilityState !== 'hidden') {
+            this.checkBuild();
+            if (window.dimodConverge) window.dimodConverge.wake();
+            return;
+        }
         if (this._outdated) setTimeout(() => this.reloadIfIdle(), 90000);
         if (window.dimodFlushPaint) window.dimodFlushPaint();
         const vm = window.vm;
@@ -1612,7 +1624,7 @@ class DimodToolbar extends React.Component {
         this.setState({saveNameModalOpen: false});
         if (action === 'create') { this.performCreate(label); } else if (action === 'publish') {
             const {publishAllowRemix, publishAllowRemixWas} = this.state;
-            if (publishAllowRemix !== null && publishAllowRemix !== publishAllowRemixWas) {
+            if (getParam('p') && publishAllowRemix !== null && publishAllowRemix !== publishAllowRemixWas) {
                 fetch(`${API_BASE}/projects/${getParam('p')}`, {
                     method: 'PATCH',
                     headers: {...authHeaders(), 'Content-Type': 'application/json'},
@@ -2355,18 +2367,7 @@ class DimodPeople extends React.Component {
         return (
             <React.Fragment>
                 <div style={peopleHead}>{'On this project'}</div>
-                {crew && crew.length === 0 && <div style={{opacity: 0.7, padding: '.35rem 0'}}>{'Just the owner so far'}</div>}
-                {(crew || []).map(u => (
-                    <div key={u.id} style={membersModalRow}>
-                        <img src={u.avatar_url || getDefaultPfp(u.username)} alt="" draggable={false} style={{...membersModalAvatar, borderColor: colorForUserId(u.id)}} />
-                        <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{u.username}</span>
-                        <select value={u.role} disabled={busy} onChange={e => this.add(u, e.target.value)} style={{...peopleField, flex: 'none', width: 'auto', maxWidth: '6.5rem'}}>
-                            {roles.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                        </select>
-                        <button type="button" style={peopleBtn} disabled={busy} onClick={() => this.change(this.call(`/admins/${u.id}`, {method: 'DELETE'}))}>{'Remove'}</button>
-                    </div>
-                ))}
-                <form onSubmit={this.submit} style={{display: 'flex', flexWrap: 'wrap', gap: '.4rem', marginTop: '.5rem'}}>
+                <form onSubmit={this.submit} style={{display: 'flex', flexWrap: 'wrap', gap: '.4rem', margin: '.25rem 0 .5rem'}}>
                     <input value={q} onChange={this.search} placeholder="Username" aria-label="Username" autoComplete="off" spellCheck={false} style={{...peopleField, minWidth: '8rem'}} />
                     <select value={role} onChange={e => this.setState({role: e.target.value})} aria-label="Role" style={{...peopleField, flex: 'none', width: 'auto', maxWidth: '6.5rem'}}>
                         {roles.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -2384,6 +2385,17 @@ class DimodPeople extends React.Component {
                     </div>
                 )}
                 {err && <div style={{color: '#e5534b', fontSize: '.8rem', marginTop: '.35rem'}}>{err}</div>}
+                {crew && crew.length === 0 && <div style={{opacity: 0.7, padding: '.35rem 0'}}>{'Just the owner so far'}</div>}
+                {(crew || []).map(u => (
+                    <div key={u.id} style={membersModalRow}>
+                        <img src={u.avatar_url || getDefaultPfp(u.username)} alt="" draggable={false} style={{...membersModalAvatar, borderColor: colorForUserId(u.id)}} />
+                        <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{u.username}</span>
+                        <select value={u.role} disabled={busy} onChange={e => this.add(u, e.target.value)} style={{...peopleField, flex: 'none', width: 'auto', maxWidth: '6.5rem'}}>
+                            {roles.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        </select>
+                        <button type="button" style={peopleBtn} disabled={busy} onClick={() => this.change(this.call(`/admins/${u.id}`, {method: 'DELETE'}))}>{'Remove'}</button>
+                    </div>
+                ))}
             </React.Fragment>
         );
     }

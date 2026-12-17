@@ -353,6 +353,8 @@ class PaintEditor extends React.Component {
                 break;
             case Modes.RESHAPE:
                 /* falls through */
+            case Modes.WARP:
+                /* falls through */
             case Modes.SELECT:
                 this.props.changeMode(Modes.BIT_SELECT);
                 break;

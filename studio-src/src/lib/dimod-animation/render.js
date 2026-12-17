@@ -1,4 +1,5 @@
 import { parseCssColor, intToRGB, SLOT, NUM_SLOTS } from './core.js';
+import { animSource, shaderCode, uniformNames } from '../dimod-shaders';
 const QUAD_VS = `
 precision highp float;
 attribute vec2 a_pos;
@@ -46,11 +47,27 @@ uniform vec3 u_tint;
 uniform mat4 u_cm;          // straight-alpha color matrix
 uniform vec4 u_co;          // offset
 #endif
+#ifdef FX_REPEAT
+uniform vec2 u_repeat;
+#endif
+#ifdef FX_BOIL
+uniform vec4 u_boil;
+float boilHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float boilNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(boilHash(i), boilHash(i + vec2(1.0, 0.0)), f.x), mix(boilHash(i + vec2(0.0, 1.0)), boilHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec2 boilAt(vec2 p, float s) { return vec2(boilNoise(p + s * 17.13), boilNoise(p + s * 31.7 + 50.0)) * 2.0 - 1.0; }
+#endif
 varying vec2 v_q;
 
 vec4 sampleBox(vec2 q) {
   vec2 uv = q * u_padUV.xy - u_padUV.zw;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
+#ifdef FX_REPEAT
+  uv = fract(uv * u_repeat);
+#endif
   return texture2D(u_tex, uv);
 }
 
@@ -96,6 +113,12 @@ void main() {
 #ifdef FX_CLIP
   if (q.x < u_clip.x || q.y < u_clip.y || q.x > u_clip.z || q.y > u_clip.w) discard;
 #endif
+#ifdef FX_BOIL
+  {
+    vec2 p = q * u_boxPx / 12.0;
+    q += mix(boilAt(p, u_boil.y), boilAt(p, u_boil.z), u_boil.w) * u_boil.x / u_boxPx;
+  }
+#endif
 #ifdef FX_CHROMA
   vec2 off = u_chroma / u_boxPx;
   vec4 cm = shaped(q);
@@ -119,6 +142,17 @@ void main() {
   }
 #endif
   gl_FragColor = col * u_alpha;
+}
+`;
+const MESH_VS = `
+precision highp float;
+attribute vec4 a_mesh;
+uniform mat3 u_geo;
+varying vec2 v_q;
+void main() {
+  v_q = a_mesh.zw;
+  vec3 p = u_geo * vec3(a_mesh.xy, 1.0);
+  gl_Position = vec4(p.xy, 0.0, 1.0);
 }
 `;
 const FULL_VS = `
@@ -675,7 +709,7 @@ class GpuPipeline {
     this.release(tmp);
     return t;
   }
-  spriteProgram(bits) {
+  spriteProgram(bits, key = "sprite", vs = QUAD_VS) {
     const defs = [];
     if (bits & 1) defs.push("FX_PIXELATE");
     if (bits & 2) defs.push("FX_MOSAIC");
@@ -685,7 +719,25 @@ class GpuPipeline {
     if (bits & 32) defs.push("FX_CLIP");
     if (bits & 64) defs.push("FX_TINT");
     if (bits & 128) defs.push("FX_MATRIX");
-    return this.program("sprite", QUAD_VS, SPRITE_FS, defs);
+    if (bits & 256) defs.push("FX_REPEAT");
+    if (bits & 512) defs.push("FX_BOIL");
+    return this.program(key, vs, SPRITE_FS, defs);
+  }
+  drawMesh(d, u) {
+    const gl = this.gl;
+    const p = this.spriteProgram(d.bits, "mesh", MESH_VS);
+    if (this.curProgram !== p) { gl.useProgram(p.program); this.curProgram = p; }
+    p.meshLoc ??= gl.getAttribLocation(p.program, "a_mesh");
+    this.meshBuf ||= gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.meshBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, d.mesh, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(p.meshLoc);
+    gl.vertexAttribPointer(p.meshLoc, 4, gl.FLOAT, false, 0, 0);
+    this.attribLocs.add(p.meshLoc);
+    this.bindTex(0, d.tex, u.linear);
+    this.twgl.setUniforms(p, u);
+    gl.drawArrays(gl.TRIANGLES, 0, d.mesh.length / 4);
+    this.stats.draws++;
   }
   drawSprite(d, alpha, linear) {
     const gl = this.gl;
@@ -701,6 +753,14 @@ class GpuPipeline {
     if (d.bits & 32) u.u_clip = d.clip;
     if (d.bits & 64) u.u_tint = d.tint;
     if (d.bits & 128) { u.u_cm = d.cm; u.u_co = d.co; }
+    if (d.bits & 256) u.u_repeat = d.repeat;
+    if (d.bits & 512) u.u_boil = d.boil;
+    if (d.mesh) {
+      u.linear = linear;
+      this.drawMesh(d, u);
+      gl.activeTexture(gl.TEXTURE0);
+      return;
+    }
     if (d.slices) {
       for (const sl of d.slices) {
         u.u_qRect = sl.q;
@@ -726,11 +786,12 @@ function buildDrawCmd(ctx, compiled, pose, gi, binding, out) {
   if (!binding || ci < 0 || ci >= binding.count) return null;
   const costume = binding.costumes[ci];
   if (!costume) return null;
+  if (costume.dyn) costume.dyn(compiled, pose, gi);
   const skin = ctx.renderer && ctx.renderer._allSkins[costume.skinId];
   if (!skin) return null;
   const size = skin.size;
   const rc = skin.rotationCenter;
-  const k = costume.bitmapResolution && costume.dataFormat !== "svg" ? costume.bitmapResolution : 1;
+  const k = !compiled.doc.trueBitmapSize && costume.bitmapResolution && costume.dataFormat !== "svg" ? costume.bitmapResolution : 1;
   const sw = size[0] * k, sh = size[1] * k;
   if (!(sw > 0 && sh > 0)) return null;
   const rcx = rc[0] * k, rcy = rc[1] * k;
@@ -743,7 +804,8 @@ function buildDrawCmd(ctx, compiled, pose, gi, binding, out) {
   const ty = Math.tan((num[base + S.skewY] * Math.PI) / 180);
   const pivX = num[base + S.pivotX] + cg.pivotX;
   const pivY = num[base + S.pivotY] + cg.pivotY;
-  const pad = Math.max(0, Math.round(num[base + S.padding]));
+  const boil = Math.max(0, num[base + S.boilAmount]);
+  const pad = Math.max(0, Math.round(num[base + S.padding])) + Math.ceil(Math.max(Math.abs(num[base + S.fxChromaticX]), Math.abs(num[base + S.fxChromaticY]), boil > 0 ? boil + 1 : 0));
   const boxW = sw + pad * 2, boxH = sh + pad * 2;
   const W = ctx.W, H = ctx.H;
   const r = (rot * Math.PI) / 180;
@@ -802,15 +864,43 @@ function buildDrawCmd(ctx, compiled, pose, gi, binding, out) {
   }
   const filterStr = pose.filter[gi];
   const parsed = filterStr ? parseFilter(filterStr) : null;
-  const m = groupColorMatrix(num[base + S.fxColor], num[base + S.fxBrightness], parsed);
+  let m = groupColorMatrix(num[base + S.fxColor], num[base + S.fxBrightness], parsed);
+  const sat = num[base + S.fxSaturation], rr = num[base + S.fxRed], gg = num[base + S.fxGreen], bb = num[base + S.fxBlue], op = num[base + S.fxOpaque];
+  out.noNative = false;
+  if (sat || rr || gg || bb || op >= 1) {
+    const ch = (v) => (Math.max(-100, Math.min(100, v)) / 100) * 4 + 1;
+    let x = [ch(rr), 0, 0, 0, 0, 0, ch(gg), 0, 0, 0, 0, 0, ch(bb), 0, 0, 0, 0, 0, Math.max(1, Math.min(100, Math.ceil(op))), 0];
+    if (sat) x = mul(x, saturateM(Math.max(0, sat / 100 + 1)));
+    m = m ? mul(x, m) : x;
+    out.noNative = true;
+  }
   if (m) { bits |= 128; matrixUniforms(m, out.cm, out.co); }
+  const rx = num[base + S.fxRepeatX], ry = num[base + S.fxRepeatY];
+  if ((rx !== 1 || ry !== 1) && rx > 0 && ry > 0) { bits |= 256; out.repeat[0] = rx; out.repeat[1] = ry; }
+  if (boil > 0) {
+    bits |= 512;
+    const step = (Number.isFinite(pose.t) ? pose.t : 0) * Math.max(0, num[base + S.boilFreq]);
+    const i = Math.floor(step), f = step - i, sm = clamp01(num[base + S.boilSmooth] / 100);
+    const w = sm > 0 ? clamp01((f - (1 - sm)) / sm) : 0;
+    out.boil[0] = boil; out.boil[1] = i % 997; out.boil[2] = (i + 1) % 997; out.boil[3] = w * w * (3 - 2 * w);
+  }
+  if (bits & 768) out.noNative = true;
+  const grid = cg.src.warpGrid, wv = pose.warp && pose.warp[gi];
+  out.mesh = null;
+  out.warpPad = 0;
+  if (grid && Array.isArray(wv) && wv.length === 2 * (grid.c + 1) * (grid.r + 1) && wv.some((v) => v)) {
+    out.mesh = warpMesh(grid, wv, sw, sh, pad, boxW, boxH, out.meshBuf);
+    out.meshBuf = out.mesh;
+    out.warpPad = Math.max(...wv.map(Math.abs));
+    out.noNative = true;
+  }
   out.bits = bits;
   out.filter = parsed;
   const alpha = clamp01(num[base + S.alpha] / 100) * (1 - clamp01(num[base + S.fxGhost] / 100));
   out.alpha = alpha;
   out.blend = pose.blend[gi] || "source-over";
   const ns = cg.nineSlice;
-  if (ns && (ns.l || ns.r || ns.t || ns.b) && (Math.abs(sx - 1) > 1e-4 || Math.abs(sy - 1) > 1e-4)) {
+  if (!out.mesh && ns && (ns.l || ns.r || ns.t || ns.b) && (Math.abs(sx - 1) > 1e-4 || Math.abs(sy - 1) > 1e-4)) {
     out.slices = nineSlices(ns, boxW, boxH, pad, Math.abs(sx), Math.abs(sy), out.slices);
   } else out.slices = null;
   out.tex = skin.getTexture ? skin.getTexture([100 * Math.max(Math.abs(sx), Math.abs(sy)) * (ctx.texScale || 1), 100 * Math.max(Math.abs(sx), Math.abs(sy)) * (ctx.texScale || 1)]) : null;
@@ -818,6 +908,38 @@ function buildDrawCmd(ctx, compiled, pose, gi, binding, out) {
   return out;
 }
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const catmull = (a, b, c, d, t) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+function warpAt(grid, wv, u, v, axis) {
+  const cols = grid.c + 1, at = (i, j) => wv[2 * (Math.max(0, Math.min(grid.r, j)) * cols + Math.max(0, Math.min(grid.c, i))) + axis];
+  const x = clamp01(u) * grid.c, y = clamp01(v) * grid.r;
+  const ix = Math.min(grid.c - 1, Math.floor(x)), iy = Math.min(grid.r - 1, Math.floor(y));
+  const row = (j) => catmull(at(ix - 1, j), at(ix, j), at(ix + 1, j), at(ix + 2, j), x - ix);
+  return catmull(row(iy - 1), row(iy), row(iy + 1), row(iy + 2), y - iy);
+}
+function warpMesh(grid, wv, sw, sh, pad, boxW, boxH, reuse) {
+  const n = Math.max(8, Math.min(40, 8 * Math.max(grid.c, grid.r)));
+  const out = reuse && reuse.length === n * n * 24 ? reuse : new Float32Array(n * n * 24);
+  const pts = new Float32Array((n + 1) * (n + 1) * 4);
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const qx = i / n, qy = j / n, u = (qx * boxW - pad) / sw, v = (qy * boxH - pad) / sh, k = (j * (n + 1) + i) * 4;
+      pts[k] = qx + warpAt(grid, wv, u, v, 0) / boxW;
+      pts[k + 1] = qy + warpAt(grid, wv, u, v, 1) / boxH;
+      pts[k + 2] = qx;
+      pts[k + 3] = qy;
+    }
+  }
+  let o = 0;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) {
+        const k = ((j + dj) * (n + 1) + i + di) * 4;
+        out[o++] = pts[k]; out[o++] = pts[k + 1]; out[o++] = pts[k + 2]; out[o++] = pts[k + 3];
+      }
+    }
+  }
+  return out;
+}
 function newDrawCmd() {
   return {
     gi: -1,
@@ -835,6 +957,12 @@ function newDrawCmd() {
     clip: new Float32Array(4),
     tint: new Float32Array(3),
     chroma: new Float32Array(2),
+    repeat: new Float32Array([1, 1]),
+    boil: new Float32Array(4),
+    mesh: null,
+    meshBuf: null,
+    warpPad: 0,
+    noNative: false,
     pixelate: 0,
     mosaic: 1,
     mosaicOff: new Float32Array(2),
@@ -897,7 +1025,7 @@ function effectInfo(renderer) {
   return info;
 }
 function nativeEligible(renderer, d, pose, gi) {
-  if (d.slices || d.pad) return false;
+  if (d.slices || d.pad || d.costume.dyn || d.noNative) return false;
   if (d.bits & (16 | 32)) return false;
   if (d.mosaicOff && (d.mosaicOff[0] || d.mosaicOff[1])) return false;
   if (d.filter && d.filter.matrix) return false;
@@ -1017,7 +1145,7 @@ class StyleCache {
   constructor(pipe) { this.pipe = pipe; this.map = new Map(); }
   get(d, kind, radius) {
     const r = Math.max(0, Math.round(radius * 2) / 2);
-    const key = `${texId(d.tex)}|${d.sw}|${d.sh}|${kind}|${r}`;
+    const key = `${texId(d.tex)}|${d.costume.rev || 0}|${d.sw}|${d.sh}|${kind}|${r}`;
     let e = this.map.get(key);
     if (e) { this.map.delete(key); this.map.set(key, e); return e; }
     e = this.build(d, kind, r);
@@ -1141,6 +1269,40 @@ class Surface {
   }
   clearTrails() { this.trails.clear(); }
 }
+function partShader(pipe, compiled, pose, gi) {
+  const sm = compiled.groups[gi].str.shader;
+  const name = sm ? sm.sampleAny(pose.t) : "";
+  const code = name ? shaderCode(String(name)) : null;
+  if (!code) return null;
+  const cache = (pipe.animShaders ||= new Map());
+  let e = cache.get(code);
+  if (!e) {
+    try {
+      const [vs, fs] = animSource(code);
+      e = { p: pipe.program("animsh|" + code, vs, fs), u: uniformNames(code) };
+    } catch (err) { e = { error: err.message }; }
+    cache.set(code, e);
+  }
+  return e.p ? e : null;
+}
+function shaderPass(pipe, sh, d, L, acc, out, surface, pose, gi) {
+  const gl = pipe.gl, num = pose.num, base = gi * NUM_SLOTS, [A, B, C, D, E, F] = d.canvas;
+  const xs = [E, A + E, C + E, A + C + E], ys = [F, B + F, D + F, B + D + F];
+  if (!pipe.blank) { pipe.blank = pipe.createTarget(1, 1); pipe.clear(pipe.blank); }
+  const u = { u_layer: L.tex, u_scene: acc.tex, u_prev: acc.tex, u_front: pipe.blank.tex, time: Number.isFinite(pose.t) ? pose.t : 0, size: [surface.fbw, surface.fbh],
+    mouse: [0.5, 0.5], motion: [0, 0], fresh: 0, u_rect: [Math.min(...xs) / d.W, Math.min(...ys) / d.H, Math.max(...xs) / d.W, Math.max(...ys) / d.H] };
+  let fi = 0, ci = 0;
+  for (const { type, name } of sh.u) {
+    if (type === "float" && fi < 6) u[name] = num[base + S["sh" + fi++]];
+    else if ((type === "vec3" || type === "vec4") && ci < 2) { const c = intToRGB(num[base + S["shColor" + ci++]]); u[name] = type === "vec4" ? [...c, 1] : c; }
+  }
+  pipe.bind(out);
+  gl.disable(gl.BLEND);
+  pipe.use(sh.p);
+  pipe.twgl.setUniforms(sh.p, u);
+  pipe.drawQuad();
+  gl.enable(gl.BLEND);
+}
 function renderPose(pipe, surface, compiled, pose, opts) {
   const gl = pipe.gl;
   const W = surface.W, H = surface.H;
@@ -1211,7 +1373,8 @@ function renderPose(pipe, surface, compiled, pose, opts) {
     const alpha = d.alpha * globalAlpha;
     const base = gi * NUM_SLOTS;
     const num = pose.num;
-    if (!needsLayer(d, pose, gi)) {
+    const sh = partShader(pipe, compiled, pose, gi);
+    if (!sh && !needsLayer(d, pose, gi)) {
       setTarget(acc);
       if (surface.trails.has(trailKey) || num[base + S.afterimageIntensity] > 0) {
         flush();
@@ -1247,7 +1410,7 @@ function renderPose(pipe, surface, compiled, pose, opts) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } else {
       if (num[base + S.afterimageIntensity] > 0) { pipe.bind(L); drawTrail(pipe, surface, trailKey, num, base, t, 1, linear, d); }
-      drawPart(d, gi, 1);
+      drawPart(d, gi, sh ? alpha : 1);
       recordTrail(surface, trailKey, num, base, t, d);
     }
     flush();
@@ -1268,7 +1431,8 @@ function renderPose(pipe, surface, compiled, pose, opts) {
       }
     }
     const out = surface.acc[1 - surface.cur];
-    pipe.composite(L, acc, out, d.blend, alpha, M, mi >= 0 && num[base + S.maskInvert]);
+    if (sh) shaderPass(pipe, sh, d, L, acc, out, surface, pose, gi);
+    else pipe.composite(L, acc, out, d.blend, alpha, M, mi >= 0 && num[base + S.maskInvert]);
     surface.cur = 1 - surface.cur;
     acc = out;
     target = acc;

@@ -1,4 +1,5 @@
 import React from 'react';
+import {toWoff} from '../../lib/dimod-animation/objects';
 import PropTypes from 'prop-types';
 import {injectIntl, intlShape, defineMessages, FormattedMessage} from 'react-intl';
 import {askAlert} from '../../lib/dimod-ui';
@@ -104,19 +105,15 @@ class AddCustomFont extends React.Component {
         });
 
         const fr = new FileReader();
-        fr.onload = () => {
-            const data = new Uint8Array(fr.result);
+        fr.onload = () => toWoff(new Uint8Array(fr.result)).then(({data, format}) => {
             const storage = this.props.fontManager.runtime.storage;
-            const asset = storage.createAsset(
-                storage.AssetType.Font,
-                this.state.format,
-                data,
-                null,
-                true
-            );
+            const asset = storage.createAsset(storage.AssetType.Font, format, data, null, true);
             this.props.fontManager.addCustomFont(this.state.name, this.state.fallback, asset);
             this.props.onClose();
-        };
+        }, e => {
+            askAlert(`${e.message || e}`);
+            this.setState({loading: false});
+        });
         fr.onerror = () => {
             askAlert(this.props.intl.formatMessage(messages.error, {
                 error: fr.error

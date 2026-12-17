@@ -60,6 +60,7 @@ import SussyMode from '../../containers/sussy-mode.jsx';
 import TriangleMode from '../../containers/triangle-mode.jsx';
 import ArrowMode from '../../containers/arrow-mode.jsx';
 import ReshapeMode from '../../containers/reshape-mode.jsx';
+import WarpMode from '../../containers/warp-mode.jsx';
 import SelectMode from '../../containers/select-mode.jsx';
 import StrokeColorIndicatorComponent from '../../containers/stroke-color-indicator.jsx';
 import StrokeWidthIndicatorComponent from '../../containers/stroke-width-indicator.jsx';
@@ -122,6 +123,7 @@ const GroupedVectorModes = withPaintOptions(props => {
             mode={Modes.SELECT}
         />
         {merge ? null : reshape.element}
+        <WarpMode onUpdateImage={props.onUpdateImage} />
         <DimodToolGroup
             items={[
                 {mode: Modes.BRUSH, element: <BrushMode onUpdateImage={props.onUpdateImage} />},

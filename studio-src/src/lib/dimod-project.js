@@ -577,8 +577,12 @@ const runAsRemote = fn => {
 const attachEditClock = vm => {
     if (!vm || vm.__dimodEditClockAttached) return;
     vm.__dimodEditClockAttached = true;
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => { hiddenAt = document.hidden ? Date.now() : 0; });
     vm.on('PROJECT_CHANGED', () => {
         if (!vm.__dimodProjectFullyLoaded || remoteDepth > 0) return;
+        // nobody edits a tab they can't see: that's collab or a running project, not this user
+        if (document.hidden && hiddenAt && Date.now() - hiddenAt > 10000) return;
         markLocalEdit();
     });
 };

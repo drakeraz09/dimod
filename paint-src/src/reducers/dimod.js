@@ -43,7 +43,8 @@ const initialState$6 = {
     sprayDensity: 30,
     lineProfile: 'UNIFORM',
     lineStyle: null,
-    lassoSmoothing: 2
+    lassoSmoothing: 2,
+    warpGrid: 3
 };
 const reducer$6 = function (state, action) {
     if (typeof state === 'undefined') state = initialState$6;

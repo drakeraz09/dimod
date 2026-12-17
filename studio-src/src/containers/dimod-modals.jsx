@@ -399,9 +399,43 @@ class DimodKeepAlive extends React.Component {
 DimodKeepAlive.contextTypes = {store: PropTypes.object};
 DimodKeepAlive.propTypes = {children: PropTypes.node, onHide: PropTypes.func, onShow: PropTypes.func, visible: PropTypes.bool};
 const getDimodProjectId = () => new URLSearchParams(location.search).get('p');
+const studioTheme = el => {
+    const b = document.body, cs = getComputedStyle(b), v = n => cs.getPropertyValue(n).trim();
+    const box = getComputedStyle(el);
+    return {
+        dark: (b.getAttribute('dimod-colour') || b.getAttribute('theme')) !== 'light',
+        style: b.getAttribute('dimod-style') || 'classic',
+        bg: box.backgroundColor, text: box.color,
+        raised: v('--g-raised'), hover: v('--g-hover'), line: v('--g-line'), sunk: v('--g-dark1'), dim: v('--g-dim'),
+        accent: v('--dimod-motion-primary') || getComputedStyle(document.querySelector('[class*="menu-bar_menu-bar_"]') || b).backgroundColor,
+        onAccent: v('--dimod-on-accent') || '#ffffff',
+        font: getComputedStyle(document.documentElement).getPropertyValue('--dimod-font-ui').trim()
+    };
+};
 const DimodProjectChat = () => {
     const projectId = getDimodProjectId();
     const signedIn = !!getDimodToken();
+    const panel = React.useRef(null);
+    const frame = React.useRef(null);
+    const [src, setSrc] = React.useState(null);
+    const live = projectId && signedIn;
+    React.useEffect(() => {
+        if (!live) return;
+        setSrc(`/embed/chat/project/${encodeURIComponent(projectId)}?studio=${encodeURIComponent(JSON.stringify(studioTheme(panel.current)))}`);
+        let raf = 0;
+        const send = () => {
+            cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(() => {
+                const w = frame.current && frame.current.contentWindow;
+                if (w) w.postMessage({type: 'dimod-theme', theme: studioTheme(panel.current)}, location.origin);
+            });
+        };
+        const mo = new MutationObserver(send);
+        mo.observe(document.body, {attributes: true});
+        mo.observe(document.documentElement, {attributes: true, attributeFilter: ['style']});
+        mo.observe(document.head, {childList: true, subtree: true, characterData: true});
+        return () => { mo.disconnect(); cancelAnimationFrame(raf); };
+    }, [live, projectId]);
     if (!projectId) {
         return (
             <div className={styles$1.panel}>
@@ -417,12 +451,18 @@ const DimodProjectChat = () => {
         );
     }
     return (
-        <div className={styles$1.panel}>
-            <iframe
-                className={styles$1.frame}
-                src={`/embed/chat/project/${encodeURIComponent(projectId)}`}
-                title="Project chat"
-            />
+        <div
+            className={styles$1.panel}
+            ref={panel}
+        >
+            {src ? (
+                <iframe
+                    className={styles$1.frame}
+                    ref={frame}
+                    src={src}
+                    title="Project chat"
+                />
+            ) : null}
         </div>
     );
 };

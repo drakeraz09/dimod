@@ -956,7 +956,7 @@ const BBOX_PADDING = 4;
 const captureBlockSvg = block => {
     try {
         const svgRoot = block.getSvgRoot();
-        if (!svgRoot || typeof svgRoot.getBBox !== 'function') return null;
+        if (!svgRoot || typeof svgRoot.getBBox !== 'function' || block.getDescendants(false).length > 80) return null;
         const bbox = svgRoot.getBBox();
         if (!(bbox.width > 0) || !(bbox.height > 0)) return null;
         const markup = svgRoot.outerHTML;
@@ -999,7 +999,7 @@ const installDragPreviewHook = ScratchBlocks => {
                 position = {x: this.startXY_.x + delta.x, y: this.startXY_.y + delta.y};
             } catch (e) {
             }
-            dimodDragState.current = summarizeBlock(this.draggingBlock_, position);
+            dimodDragState.current = window.dimodCollab ? summarizeBlock(this.draggingBlock_, position) : null;
         } catch (e) { dimodDragState.current = null; }
         window.dispatchEvent(new CustomEvent('dimod:drag-state-changed'));
         return result;
@@ -1782,7 +1782,7 @@ const applyRemoteTargetReorder = (vm, payload) => queued(() => {
 });
 const shareBlocksToTargetWithSync = (vm, blocks, targetId, optFromTargetId) => {
     const target = vm.runtime.getTargetById(targetId);
-    blocks.forEach(b => {
+    (Array.isArray(blocks) ? blocks : blocks.blocks || []).forEach(b => {
         if (!b.topLevel) return;
         if (Number.isFinite(b.x)) b.x = Math.round(b.x);
         if (Number.isFinite(b.y)) b.y = Math.round(b.y);
@@ -2827,7 +2827,7 @@ class Converge {
         const un = this.unsettled ? [...this.unsettled].filter(k => k in areas) : [];
         const la = {};
         if (full) for (const k in this.lat) if (k in areas && now - this.lat[k] < 600000) la[k] = now - this.lat[k];
-        c.send('workspace-health', {fp: 3, top, age: now - this.born, areas: full ? areas : undefined, want: want || undefined,
+        c.send('workspace-health', {fp: 4, top, age: now - this.born, areas: full ? areas : undefined, want: want || undefined,
             un: full ? un.slice(0, 4000) : undefined, la: full ? la : undefined});
         this.asked = false;
         this.top = top;
@@ -2864,10 +2864,20 @@ class Converge {
             }
             const win = [...groups.values()].sort((a, b) => (b.votes - a.votes) ||
                 (Math.abs(a.ago - b.ago) > FP_RECENT_MS ? a.ago - b.ago : 0) || (a.tabs.sort()[0] < b.tabs.sort()[0] ? -1 : 1))[0];
+            if (k.startsWith('b:') && win.val !== this.mine[k]) this.lost = now;
             if (win.val === this.mine[k] || now - (this.at[k] || 0) < FP_QUIET_MS || (this.cool[k] || 0) > now) continue;
             const src = win.tabs.filter(t => t !== tabOf()).sort()[0];
             if (src) this.ask(k, src, now);
         }
+    }
+    behind () {
+        return Date.now() - (this.lost || 0) < FP_MS * 3;
+    }
+    wake () {
+        this.lastRound = 0;
+        Object.keys(this.cool).forEach(k => { this.cool[k] = 0; });
+        this.round();
+        if (window.dimodCollab) window.dimodCollab.send('blockspace-state-request', {});
     }
     ask (k, tab, now) {
         const back = this.back[k] = Math.min((this.back[k] || 2500) * 2, 60000);
@@ -2979,6 +2989,8 @@ class Converge {
     }
     onMessage (msg) {
         const c = window.dimodCollab;
+        // background tabs get their timers throttled to once a minute, messages still come in fast
+        if (document.hidden && msg.type === 'workspace-health' && Date.now() - this.lastRound >= FP_MS) this.round();
         if (msg.type === 'joined') { this.born = Date.now(); this.peers.clear(); this.fresh = true; return; }
         if (msg.type === 'workspace-health' && msg.fp && typeof msg.fromTab === 'string') {
             const p = this.peers.get(msg.fromTab) || {};

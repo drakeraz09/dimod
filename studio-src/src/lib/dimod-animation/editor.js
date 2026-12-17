@@ -44,6 +44,7 @@ export {isDiscrete} from './core.js';
 import { apply, getAnimationCollab } from './index.js';
 import { GpuPipeline, newDrawCmd, buildDrawCmd, Surface, renderPose, FULL_VS, UNPREMULT_FS } from './render.js';
 import { poseBounds, animationsOf } from './runtime.js';
+import { changes as objChanges, KIND_ICONS } from './objects.js';
 export {applyEase, cubicBezier, easeFnFor, splitEase} from './core.js';
 import {PRESETS, emitterFrom, particleEventText, ParticleSystem, parseParticleEvent, EXTENSION_ID} from '../dimod-particles.js';
 class AudioTrack {
@@ -2466,7 +2467,7 @@ class Viewport {
     const compiled = st.compiled;
     for (const name of st.selGroups) {
       const gi = compiled.byName.get(name);
-      if (gi === undefined || !this.valid[gi] || name === st.primary) continue;
+      if (gi === undefined || !this.valid[gi] || (name === st.primary && st.selGroups.size < 2)) continue;
       const q = this.partQuad(gi);
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1.5;
@@ -2493,8 +2494,50 @@ class Viewport {
         ctx.globalAlpha = 1;
       }
     }
+    const gb = this.groupBox();
+    if (gb) {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.rect(gb.x0, gb.y0, gb.x1 - gb.x0, gb.y1 - gb.y0);
+      ctx.moveTo(gb.cx, gb.y0);
+      ctx.lineTo(gb.rot[0], gb.rot[1]);
+      ink(ctx);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(gb.rot[0] - 9.65, gb.rot[1] - 4);
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = "round";
+      ctx.stroke(ROT_GLYPH);
+      ctx.fillStyle = accent;
+      ctx.fill(ROT_GLYPH);
+      ctx.restore();
+      for (const [hx, hy] of gb.hs) {
+        ctx.fillStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const mq = this.drag && this.drag.marquee;
+    if (mq) {
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.12;
+      ctx.fillRect(mq[0], mq[1], mq[2] - mq[0], mq[3] - mq[1]);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(mq[0] + 0.5, mq[1] + 0.5, mq[2] - mq[0], mq[3] - mq[1]);
+      ctx.setLineDash([]);
+    }
     const pg = st.primary !== null ? compiled.byName.get(st.primary) : undefined;
-    if (pg !== undefined && this.valid[pg]) {
+    if (pg !== undefined && this.valid[pg] && !gb && !this.warpPoints()) {
       const H = this.handles(pg);
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1.5;
@@ -2607,6 +2650,71 @@ class Viewport {
       ctx.fillStyle = "#fff";
       ctx.fillText(t, mx + 16, my + 30);
     }
+    const wp = this.warpPoints();
+    if (wp) {
+      const { grid, pts } = wp, at = (i, j) => pts[j * (grid.c + 1) + i];
+      ctx.save();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      for (let j = 0; j <= grid.r; j++) for (let i = 0; i <= grid.c; i++) {
+        if (i < grid.c) { ctx.moveTo(...at(i, j)); ctx.lineTo(...at(i + 1, j)); }
+        if (j < grid.r) { ctx.moveTo(...at(i, j)); ctx.lineTo(...at(i, j + 1)); }
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#fff";
+      for (const [px, py] of pts) { ctx.beginPath(); ctx.arc(px, py, HANDLE, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      ctx.restore();
+    }
+  }
+  warpPoints() {
+    const st = this.st;
+    const gi = st.view.warpEdit && st.primary !== null ? st.compiled.byName.get(st.primary) : undefined;
+    const grid = gi === undefined ? null : st.compiled.groups[gi].src.warpGrid;
+    const d = st.doc;
+    const c = grid && buildDrawCmd({ renderer: this.ed.ext.runtime.renderer, W: d.width, H: d.height, texScale: 1 }, st.compiled, st.currentPose(), gi, st.bindings()[gi], (this.warpCmd ||= newDrawCmd()));
+    if (!c) return null;
+    const wv = st.currentPose().warp[gi] || [];
+    const [A, B, C, D, E, F] = c.canvas;
+    const pts = [];
+    for (let j = 0; j <= grid.r; j++) {
+      for (let i = 0; i <= grid.c; i++) {
+        const k = 2 * (j * (grid.c + 1) + i);
+        const gx = (c.pad + (i / grid.c) * c.sw + (wv[k] || 0)) / c.boxPx[0], gy = (c.pad + (j / grid.r) * c.sh + (wv[k + 1] || 0)) / c.boxPx[1];
+        pts.push(this.toScreen(A * gx + C * gy + E, B * gx + D * gy + F));
+      }
+    }
+    return { gi, grid, pts };
+  }
+  startWarp(e, wp, idx, x0, y0) {
+    const st = this.st, name = st.compiled.groups[wp.gi].name, g = st.group(name), c = this.warpCmd;
+    const [A, B, C, D] = c.canvas, z = st.view.pvZoom, det = A * D - B * C || 1, bw = c.boxPx[0], bh = c.boxPx[1];
+    const base = this.ed.warpValue(g), t = st.playing ? st.sec : st.snap(st.sec);
+    let moved = false;
+    this.drag = { type: "warp", last: [x0, y0], info: "" };
+    const move = (ev) => {
+      const r = this.area.getBoundingClientRect();
+      const x = ev.clientX - r.left, y = ev.clientY - r.top, dx = (x - x0) / z, dy = (y - y0) / z;
+      if (!moved && Math.hypot(x - x0, y - y0) < 2) return;
+      if (!moved) { moved = true; st.beginChange("Deform"); }
+      const v = base.slice();
+      v[idx * 2] = round1(base[idx * 2] + ((D * dx - C * dy) / det) * bw);
+      v[idx * 2 + 1] = round1(base[idx * 2 + 1] + ((A * dy - B * dx) / det) * bh);
+      st.live(() => setKey(st.group(name), "warp", t, v, { exact: true }));
+      this.drag.last = [x, y];
+      this.drag.info = `${v[idx * 2]}, ${v[idx * 2 + 1]}`;
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (moved) st.endChange();
+      this.drag = null;
+      this.ed.invalidate("view");
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   }
   drawGrid(ctx, accent) {
     const v = this.st.view;
@@ -2896,6 +3004,7 @@ class Viewport {
         showMenu(
           [
             { label: "Add part…", icon: "plus", action: () => this.ed.addPartDialog() },
+            ...this.ed.objectMenu(),
             { label: "Fit view", icon: "fit", kbd: "F", action: () => this.fit() },
             { label: "Reset zoom (100%)", icon: "zoomIn", action: () => ((this.st.view.pvZoom = 1), (this.st.view.pvPanX = this.st.view.pvPanY = 0), (this.st.view.pvFit = false), this.ed.invalidate("view")) },
           ],
@@ -2937,7 +3046,12 @@ class Viewport {
     let cursor = "default";
     if (this.spaceHeld || st.view.tool === "hand") cursor = "grab";
     else if (st.view.tool === "pivot" || DRAW_TOOLS.includes(st.view.tool)) cursor = "crosshair";
-    else if (pg !== undefined && this.valid && this.valid[pg]) {
+    else if (this.groupBox()) {
+      const gb = this.groupBox(), hi = gb.hs.findIndex(([hx, hy]) => Math.abs(x - hx) <= HANDLE + 3 && Math.abs(y - hy) <= HANDLE + 3);
+      if (Math.hypot(x - gb.rot[0], y - gb.rot[1]) <= 14) cursor = "grab";
+      else if (hi >= 0) cursor = ["nwse-resize", "nesw-resize", "nwse-resize", "nesw-resize", "ns-resize", "ns-resize", "ew-resize", "ew-resize"][hi];
+      else if (x >= gb.x0 && x <= gb.x1 && y >= gb.y0 && y <= gb.y1) cursor = "move";
+    } else if (pg !== undefined && this.valid && this.valid[pg]) {
       if (!this.drag) this.followRot(pg, x, y);
       const hh = this.hitHandle(pg, x, y, e.altKey);
       if (hh) {
@@ -2973,26 +3087,162 @@ class Viewport {
     if (e.button !== 0) return;
     e.preventDefault();
     if (DRAW_TOOLS.includes(st.view.tool)) { this.startDraw(e, x, y); return; }
+    const wp = this.warpPoints();
+    const wi = wp ? wp.pts.findIndex(([px, py]) => Math.hypot(px - x, py - y) <= HANDLE + 4) : -1;
+    if (wi >= 0) { this.startWarp(e, wp, wi, x, y); return; }
     const pg = st.primary !== null ? st.compiled.byName.get(st.primary) : undefined;
     if (st.view.tool === "pivot" && pg !== undefined && this.valid && this.valid[pg]) {
       this.startGizmo(e, { type: "pivot" }, pg, x, y);
       return;
     }
-    if (pg !== undefined && this.valid && this.valid[pg]) {
+    const gb = this.groupBox();
+    if (gb) {
+      if (Math.hypot(x - gb.rot[0], y - gb.rot[1]) <= 14) { this.startGroup(e, { type: "rot" }, gb, x, y); return; }
+      const hi = gb.hs.findIndex(([hx, hy]) => Math.abs(x - hx) <= HANDLE + 3 && Math.abs(y - hy) <= HANDLE + 3);
+      if (hi >= 0) { this.startGroup(e, { type: "scale", idx: hi }, gb, x, y); return; }
+    } else if (pg !== undefined && this.valid && this.valid[pg]) {
       const hh = this.hitHandle(pg, x, y, e.altKey);
-      if (hh && !(hh.type === "move" && e.shiftKey)) { this.startGizmo(e, hh, pg, x, y); return; }
+      if (hh && !(hh.type === "move" && e.shiftKey)) {
+        if (hh.type === "move" && e.altKey) this.duplicateSelection();
+        this.startGizmo(e, hh, pg, x, y);
+        return;
+      }
     }
     const pk = this.hitPathKey(x, y);
     if (pk) { this.startPathKey(e, pk, x, y); return; }
     const gi = this.pick(x, y);
     if (gi === null) {
-      if (!e.shiftKey) st.selectGroup(null);
-      this.startPan(e, x, y, true);
+      if (gb && !e.shiftKey && x >= gb.x0 && x <= gb.x1 && y >= gb.y0 && y <= gb.y1) {
+        if (e.altKey) this.duplicateSelection();
+        this.startGroup(e, { type: "move" }, gb, x, y);
+      } else this.startMarquee(e, x, y);
       return;
     }
     const name = st.compiled.groups[gi].name;
-    st.selectGroup(name, e.shiftKey || e.ctrlKey || e.metaKey);
-    if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.startGizmo(e, { type: "move" }, gi, x, y);
+    if (e.shiftKey || e.ctrlKey || e.metaKey) { st.selectGroup(name, true); return; }
+    if (!st.selGroups.has(name)) st.selectGroup(name);
+    if (e.altKey) this.duplicateSelection();
+    if (st.selGroups.size > 1) this.startGroup(e, { type: "move" }, this.groupBox(), x, y);
+    else this.startGizmo(e, { type: "move" }, gi, x, y);
+  }
+  groupBox() {
+    const st = this.st;
+    if (st.selGroups.size < 2 || !this.valid || st.view.tool === "pivot") return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const name of st.selGroups) {
+      const gi = st.compiled.byName.get(name);
+      if (gi === undefined || !this.valid[gi]) continue;
+      for (const [px, py] of this.partQuad(gi)) { x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
+    }
+    if (!(x1 >= x0)) return null;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    return { x0, y0, x1, y1, cx, cy, hs: [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [cx, y0], [cx, y1], [x0, cy], [x1, cy]], rot: [cx, y0 - ROT_DIST] };
+  }
+  duplicateSelection() {
+    const st = this.st;
+    st.mutate("Duplicate parts", (doc) => {
+      for (const name of [...st.selGroups]) {
+        const g = st.group(name);
+        if (!g) continue;
+        const c = deepClone(g);
+        c.name = uniqueName(g.name + " copy", doc.groups.map((x) => x.name));
+        for (const tr of Object.values(c.tracks)) for (const kf of tr.keyframes) kf.id = makeKFID();
+        doc.groups.push(c);
+      }
+    });
+  }
+  startMarquee(e, x0, y0) {
+    const st = this.st, base = e.shiftKey ? new Set(st.selGroups) : new Set();
+    let moved = false;
+    this.drag = { type: "marquee", last: [x0, y0], info: "", marquee: null };
+    const move = (ev) => {
+      const r = this.area.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (!moved && Math.hypot(x - x0, y - y0) < 3) return;
+      moved = true;
+      const [a, b, c, d] = (this.drag.marquee = [Math.min(x0, x), Math.min(y0, y), Math.max(x0, x), Math.max(y0, y)]);
+      const hit = new Set(base);
+      st.compiled.groups.forEach((g, gi) => {
+        if (!this.valid[gi] || !st.compiled.isVisible(st.currentPose(), gi)) return;
+        const q = this.partQuad(gi), xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+        if (Math.max(...xs) >= a && Math.min(...xs) <= c && Math.max(...ys) >= b && Math.min(...ys) <= d) hit.add(g.name);
+      });
+      st.selGroups.clear();
+      for (const n of hit) st.selGroups.add(n);
+      if (!hit.has(st.primary)) st.primary = [...hit].pop() || null;
+      st.emit("sel");
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (!moved && !e.shiftKey) st.selectGroup(null);
+      this.drag = null;
+      this.ed.invalidate("view");
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+  startGroup(e, hh, gb, x0, y0) {
+    const st = this.st, doc = st.doc;
+    if (!gb) return;
+    const sel = [...st.selGroups].map((n) => st.group(n)).filter(Boolean);
+    const parts = sel.filter((g) => !sel.some((o) => o !== g && isAncestor(doc, o, g))).map((g) => st.compiled.byName.get(g.name)).filter((gi) => gi !== undefined && this.valid[gi]).map((gi) => this.gizmoStart(gi));
+    if (!parts.length) return;
+    const H = gb.hs.map(([hx, hy]) => this.screenToAnim(hx, hy));
+    const [acx, acy] = this.screenToAnim(gb.cx, gb.cy), [ax0, ay0] = this.screenToAnim(x0, y0);
+    const OPP = [2, 3, 0, 1, 5, 4, 7, 6];
+    let moved = false;
+    this.drag = { type: hh.type, last: [x0, y0], info: "" };
+    const move = (ev) => {
+      const r = this.area.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (!moved && Math.hypot(x - x0, y - y0) < 3) return;
+      if (!moved) { moved = true; st.beginChange(hh.type === "move" ? "Move parts" : hh.type === "rot" ? "Rotate parts" : "Scale parts"); }
+      this.drag.last = [x, y];
+      const [mx, my] = this.screenToAnim(x, y);
+      st.live(() => {
+        if (hh.type === "move") {
+          let dx = mx - ax0, dy = my - ay0;
+          if (ev.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+          for (const s of parts) this.writeWorld(s, { x: s.wx + dx, y: s.wy + dy });
+          this.drag.info = `${round1(dx)}, ${round1(dy)}`;
+        } else if (hh.type === "rot") {
+          let d = ((Math.atan2(y - gb.cy, x - gb.cx) - Math.atan2(y0 - gb.cy, x0 - gb.cx)) * 180) / Math.PI;
+          if (ev.shiftKey) d = Math.round(d / 45) * 45;
+          const k = (-d * Math.PI) / 180, c = Math.cos(k), sn = Math.sin(k);
+          for (const s of parts) {
+            const ox = s.wx - acx, oy = s.wy - acy;
+            this.writeWorld(s, { x: acx + ox * c - oy * sn, y: acy + ox * sn + oy * c, r: s.wr + d });
+          }
+          this.drag.info = `${round1(d)}°`;
+        } else {
+          const i = hh.idx, [hx, hy] = H[i], [px, py] = ev.altKey ? [acx, acy] : H[OPP[i]];
+          const tx = hx + mx - ax0, ty = hy + my - ay0;
+          const hasX = i < 4 || i > 5, hasY = i < 6;
+          let fx = hasX && Math.abs(hx - px) > 1e-6 ? (tx - px) / (hx - px) : 1;
+          let fy = hasY && Math.abs(hy - py) > 1e-6 ? (ty - py) / (hy - py) : 1;
+          if (i < 4 && !ev.shiftKey) {
+            const vx = hx - px, vy = hy - py;
+            fx = fy = ((tx - px) * vx + (ty - py) * vy) / (vx * vx + vy * vy || 1e-9);
+          }
+          if (Math.abs(fx) < 1e-3) fx = 1e-3 * Math.sign(fx || 1);
+          if (Math.abs(fy) < 1e-3) fy = 1e-3 * Math.sign(fy || 1);
+          for (const s of parts) {
+            const a = (s.wr * Math.PI) / 180, k = Math.sqrt(Math.abs(fx * fy)) * Math.sign(fx * fy);
+            const [ksx, ksy] = Math.abs(Math.sin(2 * a)) > 0.05 ? [k, Math.abs(k)] : Math.abs(Math.sin(a)) > 0.7 ? [fy, fx] : [fx, fy];
+            this.writeWorld(s, { x: px + (s.wx - px) * fx, y: py + (s.wy - py) * fy, sx: s.wsx * ksx, sy: s.wsy * ksy });
+          }
+          this.drag.info = `${round1(fx * 100)}% × ${round1(fy * 100)}%`;
+        }
+      });
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (moved) st.endChange();
+      this.drag = null;
+      this.ed.invalidate("view");
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   }
   startPan(e, x, y, fromEmpty = false) {
     const v = this.st.view;
@@ -3110,7 +3360,7 @@ class Viewport {
           const [ox, oy] = this.toScreen(c.mat[4], c.mat[5]);
           const a0 = Math.atan2(y0 - oy, x0 - ox), a1 = Math.atan2(y - oy, x - ox);
           let r = s.wr + ((a1 - a0) * 180) / Math.PI;
-          if (ev.shiftKey) r = Math.round(r / 15) * 15;
+          if (ev.shiftKey) r = s.wr + Math.round((r - s.wr) / 45) * 45;
           this.writeWorld(s, { r });
           this.drag.info = `${round1(r)}°`;
         } else if (hh.type === "pivot") {
@@ -3907,6 +4157,7 @@ class Timeline {
       ["Look", ["costume", "visible", "zIndex", "tint", "fxColor", "fxBrightness", "fxGhost", "fxPixelate", "fxMosaic", "fxMosaicX", "fxMosaicY", "fxWhirl", "fxFisheye", "blendMode"]],
       ["Style", ["glowSize", "glowColor", "outlineWidth", "outlineColor", "shadowX", "shadowY", "shadowBlur", "shadowAlpha", "motionBlur"]],
     ];
+    if (g.kind) sections.unshift([{ text: "Text", particles: "Particles", media: "Media" }[g.kind], Object.keys(TD).filter((k) => TD[k].obj === g.kind)]);
     for (const [head, keys] of sections) {
       items.push({ heading: head });
       for (const k of keys) {
@@ -4903,7 +5154,7 @@ function collectAssets(doc, groups, target) {
   const indexById = new Map();
   const groupAssets = {};
   for (const g of groups) {
-    const sprite = g.spriteName === THIS_SPRITE ? target && target.sprite : findGroupSprite(runtime, g);
+    const sprite = g.kind ? null : g.spriteName === THIS_SPRITE ? target && target.sprite : findGroupSprite(runtime, g);
     if (!sprite) continue;
     const list = [];
     for (const c of sprite.costumes) {
@@ -6071,6 +6322,8 @@ class Editor {
     });
     this.onKey = (e) => this.handleKey(e);
     document.addEventListener("keydown", this.onKey, true);
+    this.onObjects = () => { this.st._poseKey = ""; this.invalidate("all"); };
+    objChanges.addEventListener("change", this.onObjects);
     this.onKeyUp = (e) => {
       if (e.code === "Space") this.viewport.spaceHeld = false;
     };
@@ -6491,6 +6744,65 @@ class Editor {
   openPropertyExpr(g, key, sec) { return openPropertyExpr(this, g, key, sec); }
   openTrackExpr(g, key, sec) { return openTrackExpr(this, g, key, sec); }
   addPartDialog() { addPartDialog(this); }
+  partsPayload(name) {
+    const st = this.st;
+    const names = st.selGroups.has(name) ? [...st.selGroups] : [name];
+    const bindings = st.bindings();
+    const groups = names.map((n) => st.group(n)).filter(Boolean).map((g) => {
+      const c = JSON.parse(serializeAnim(g));
+      const b = bindings[st.groupIndex(g.name)];
+      if (b && !g.kind && !g.vectors) { c.costumeNames = b.names.slice(); c.costumeIds = b.assetIds.slice(); }
+      for (const key of ["relativeTo", "maskSource"]) if (c.tracks[key] && c.tracks[key].keyframes.some((k) => k.value && !names.includes(k.value))) delete c.tracks[key];
+      return c;
+    });
+    return { from: st.doc.id, groups };
+  }
+  warpValue(g) {
+    const n = 2 * (g.warpGrid.c + 1) * (g.warpGrid.r + 1);
+    const v = this.st.currentPose().warp[this.st.groupIndex(g.name)];
+    return Array.isArray(v) && v.length === n ? v.slice() : new Array(n).fill(0);
+  }
+  setWarpGrid(g, n) {
+    const st = this.st;
+    st.mutate("Deform grid", () => {
+      if (g.warpGrid && g.warpGrid.c === n && g.warpGrid.r === n) return;
+      g.warpGrid = { c: n, r: n };
+      delete g.tracks.warp;
+      setKey(g, "warp", st.snap(st.sec), new Array(2 * (n + 1) * (n + 1)).fill(0));
+    });
+    st.view.warpEdit = true;
+    this.invalidate("view");
+    st.emit("ui");
+  }
+  resetWarp(g) {
+    const st = this.st;
+    st.mutate("Reset deform", () => setKey(g, "warp", st.snap(st.sec), new Array(2 * (g.warpGrid.c + 1) * (g.warpGrid.r + 1)).fill(0), { exact: true }));
+  }
+  removeWarp(g) {
+    this.st.mutate("Remove deform", () => { delete g.warpGrid; delete g.tracks.warp; });
+    this.st.view.warpEdit = false;
+  }
+  objectMenu() {
+    return [
+      { label: "Add text", icon: "plus", action: () => this.addObject("text") },
+      { label: "Add particles", icon: "sparkle", action: () => this.addObject("particles") },
+      { label: "Add image or video from Assets", icon: "film", action: () => this.addObject("media") },
+    ];
+  }
+  addObject(kind) {
+    const st = this.st;
+    const assets = this.ext.runtime.dimodAssets;
+    const media = assets ? assets.list.find((a) => a.kind === "image" || a.kind === "video") : null;
+    st.mutate("Add " + kind, (doc) => {
+      const g = addGroup(doc, { name: { text: "Text", particles: "Particles", media: media ? media.name : "Media" }[kind] });
+      g.kind = kind;
+      if (media && kind === "media") setKey(g, "mediaAsset", 0, media.name, { ease: "Step" });
+      st.selGroups = new Set([g.name]);
+      st.primary = g.name;
+    });
+    st.invalidateBindings();
+    st.emit("sel");
+  }
   changeSpriteDialog(g) { changeSpriteDialog(this, g); }
   async importParts() {
     const st = this.st;
@@ -6642,6 +6954,7 @@ class Editor {
       { label: `Playback speed (${st.rate}×)`, icon: "play", submenu: () => this.rateMenu() },
       "sep",
       { label: "Add part…", icon: "plus", action: () => this.addPartDialog() },
+      ...this.objectMenu(),
       { label: "Add event at playhead…", icon: "flag", action: () => this.cmd("addEvent") },
       ...particleMenu(this),
       { label: "Add data track…", icon: "data", action: () => this.cmd("addDataTrack") },
@@ -6765,6 +7078,7 @@ class Editor {
     return p;
   }
   costumeThumbForGroup(g) {
+    if (g.kind) return KIND_ICONS[g.kind] || "";
     const st = this.st;
     const gi = st.groupIndex(g.name);
     const b = st.bindings()[gi];
@@ -6797,6 +7111,7 @@ class Editor {
     cancelAnimationFrame(this.raf);
     document.removeEventListener("keydown", this.onKey, true);
     document.removeEventListener("keyup", this.onKeyUp, true);
+    objChanges.removeEventListener("change", this.onObjects);
     if (this.audio) this.audio.dispose();
     this.viewport.dispose();
     closeMenus();

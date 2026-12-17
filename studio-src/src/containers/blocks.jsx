@@ -236,6 +236,12 @@ const commentEventForVm = json => {
     }
     return json;
 };
+const staleCommentCreate = (target, json) => {
+    if (json.type !== 'comment_create') return false;
+    if (target.comments[json.commentId]) return true;
+    const block = json.blockId && target.blocks.getBlock(json.blockId);
+    return !!json.blockId && (!block || !!target.comments[block.comment]);
+};
 
 const installEventStamp = ScratchBlocks => {
     const Events = ScratchBlocks.Events;
@@ -685,6 +691,10 @@ class Blocks extends React.Component {
         const vm = this.props.vm;
         const editing = vm.editingTarget;
         const targetId = event.dimodTargetId;
+        if (event.type === 'comment_create') {
+            const owner = (targetId && vm.runtime.getTargetById(targetId)) || editing;
+            event.dimodKnownComment = !!(owner && owner.comments[event.commentId]);
+        }
         if (!targetId || !editing || targetId === editing.id) {
             vm.blockListener(event);
             return;
@@ -702,7 +712,7 @@ class Blocks extends React.Component {
     }
     handleCollabBroadcast (event) {
         if (this._applyingRemoteBlockEvent) return;
-        if (this._suppressCollabBroadcast) return;
+        if (this._suppressCollabBroadcast || event.dimodKnownComment) return;
         if (!window.dimodCollab) return;
         const BROADCASTABLE_TYPES = [
             'create', 'delete', 'change', 'move',
@@ -784,6 +794,8 @@ class Blocks extends React.Component {
             return;
         }
         if (eventJson.type === 'create' && this.createClashesWithWorkspace(eventJson)) return;
+        if (staleCommentCreate(target, eventJson) ||
+            (eventJson.type === 'comment_create' && this.workspace.getCommentById(eventJson.commentId))) return;
         if (!ensureEventVariables(eventJson, this.workspace, this.props.vm, target)) return;
         //
         //
@@ -847,6 +859,7 @@ class Blocks extends React.Component {
             if (typeof eventJson.xml !== 'string') return;
             preparedEvent = {...eventJson, xml: this.ScratchBlocks.Xml.textToDom(eventJson.xml)};
         } else if (eventJson.type.startsWith('comment_')) {
+            if (staleCommentCreate(otherTarget, eventJson)) return;
             preparedEvent = commentEventForVm(eventJson);
             if (!preparedEvent) return;
         } else if (eventJson.type === 'move') {
@@ -1353,19 +1366,15 @@ class Blocks extends React.Component {
     }
     onWorkspaceMetricsChange () {
         const target = this.props.vm.editingTarget;
-        if (target && target.id) {
-            // Dispatch updateMetrics later, since onWorkspaceMetricsChange may be (very indirectly)
-            // called from a reducer, i.e. when you create a custom procedure.
-            // TODO: Is this a vehement hack?
-            setTimeout(() => {
-                this.props.updateMetrics({
-                    targetID: target.id,
-                    scrollX: this.workspace.scrollX,
-                    scrollY: this.workspace.scrollY,
-                    scale: this.workspace.scale
-                });
-            }, 0);
-        }
+        if (!target || !target.id) return;
+        const pending = this.pendingMetrics;
+        if (pending && pending.targetID !== target.id) setTimeout(() => this.props.updateMetrics(pending), 0);
+        this.pendingMetrics = {targetID: target.id, scrollX: this.workspace.scrollX, scrollY: this.workspace.scrollY, scale: this.workspace.scale};
+        clearTimeout(this.metricsTimer);
+        this.metricsTimer = setTimeout(() => {
+            this.props.updateMetrics(this.pendingMetrics);
+            this.pendingMetrics = null;
+        }, 150);
     }
     onScriptGlowOn (data) {
         this.workspace.glowStack(data.id, true);

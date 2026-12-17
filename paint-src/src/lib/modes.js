@@ -22,7 +22,8 @@ const vectorModesObj = {
     GRADIENT: null,
     MIRROR: null,
     POLYGON: null,
-    LASSO_SHAPE: null
+    LASSO_SHAPE: null,
+    WARP: null
 };
 const bitmapModesObj = {
     BIT_BRUSH: null,

@@ -1234,6 +1234,7 @@ const mapStateToProps = state => ({
     lineProfile: state.scratchPaint.dimodBrush.lineProfile,
     lineStyle: state.scratchPaint.dimodBrush.lineStyle,
     lassoSmoothing: state.scratchPaint.dimodBrush.lassoSmoothing,
+    warpGrid: state.scratchPaint.dimodBrush.warpGrid,
     fillPrimary: state.scratchPaint.color.fillColor.primary,
     fillGradientType: state.scratchPaint.color.fillColor.gradientType,
     mirrorEnabled: state.scratchPaint.dimodMirror.enabled,

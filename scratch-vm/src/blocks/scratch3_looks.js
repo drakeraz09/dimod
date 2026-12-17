@@ -946,6 +946,13 @@ class Scratch3LooksBlocks {
                 Scratch3LooksBlocks.EFFECT_BRIGHTNESS_LIMIT.min,
                 Scratch3LooksBlocks.EFFECT_BRIGHTNESS_LIMIT.max);
             break;
+        case 'boil':
+        case 'boil_smooth':
+            clampedValue = MathUtil.clamp(value, 0, 100);
+            break;
+        case 'boil_speed':
+            clampedValue = MathUtil.clamp(value, 0, 60);
+            break;
         }
         return clampedValue;
     }

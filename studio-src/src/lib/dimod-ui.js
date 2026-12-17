@@ -682,4 +682,4 @@ const loadMonaco = () => monacoPending || (monacoPending = import(/* webpackChun
         return m;
     }, e => { monacoPending = null; throw e; }));
 const monacoReady = () => !!monacoModule;
-export {LIST_PROPS, accentCss, accentMatrix, applyAccent, askAlert, askConfirm, askPrompt, askRename, generateAvatarSVG, getCustomPromptHost, getDefaultPfp, handleListKey, isBlocklyEditorOpen, isDarkTheme, getMonacoPref, isGodotTheme, monacoThemeName, setMonacoPref, installReportColours, isTextEntryFocused, paintReport, isUserTyping, loadMonaco, monaco, monacoReady, playNotifSound, setCustomPromptHost, setDialogHost, setRenamePrompt, showErrorToast};
+export {GODOT_MONACO, LIST_PROPS, accentCss, accentMatrix, applyAccent, askAlert, askConfirm, askPrompt, askRename, generateAvatarSVG, getCustomPromptHost, getDefaultPfp, handleListKey, isBlocklyEditorOpen, isDarkTheme, getMonacoPref, isGodotTheme, monacoThemeName, setMonacoPref, installReportColours, isTextEntryFocused, paintReport, isUserTyping, loadMonaco, monaco, monacoReady, playNotifSound, setCustomPromptHost, setDialogHost, setRenamePrompt, showErrorToast};

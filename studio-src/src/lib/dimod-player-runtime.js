@@ -1,4 +1,5 @@
 import {installTileMapsVM} from './dimod-tilemaps.js';
+import {installShadersVM} from './dimod-shader-blocks.js';
 import {installBasicParticlesVM} from './dimod-particles.js';
 import {
     patchParseProjectOptionsGuard,
@@ -28,6 +29,7 @@ export const installDimodPlayerRuntime = vm => {
     installAnimationVM(vm);
     installBasicParticlesVM(vm);
     installTileMapsVM(vm);
+    installShadersVM(vm);
     installBlockSpaceBlocksVM(vm);
     installBlockspaceRuntime(vm);
     installScenesVM(vm, {flagToMain: true});

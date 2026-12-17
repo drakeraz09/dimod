@@ -11,7 +11,8 @@ import {setRestore} from '../reducers/restore-deletion';
 import {askAlert} from '../lib/dimod-ui';
 import {newAnim, normalizeAnim, serializeAnim, makeAnimId, uniqueName} from '../lib/dimod-animation/core';
 import {animationsOf} from '../lib/dimod-animation/runtime';
-import {renderThumbnail, setEditorVM, exportAnimFile, pickAndParse, animFromParsed} from '../lib/dimod-animation/editor';
+import {renderThumbnail, setEditorVM, exportAnimFile, pickAndParse, animFromParsed, mergeGroups, uiToast} from '../lib/dimod-animation/editor';
+import {PARTS_MIME} from '../lib/dimod-animation/objects';
 import {bulkActionsFor, nextSelection, bulkDropGroup, assetView, realIndexAt} from '../lib/dimod-assets';
 import downloadBlob from '../lib/download-blob';
 import {addBackpackAnimation} from '../lib/backpack/animation-payload';
@@ -39,7 +40,10 @@ class DimodAnimationTab extends React.Component {
             'getBulkIndexes',
             'objsFor',
             'handleBulkMoved',
-            'getTrackedAnimation'
+            'getTrackedAnimation',
+            'handlePartsOver',
+            'handlePartsDrop',
+            'clearPartsDrop'
         ]);
         this.selected = new WeakMap();
         this.thumbs = new WeakMap();
@@ -52,12 +56,50 @@ class DimodAnimationTab extends React.Component {
         this.props.vm.runtime.on('DIMOD_ANIMATIONS_CHANGED', this.handleAnimationsChanged);
         this.props.vm.on('targetsUpdate', this.handleAnimationsChanged);
         window.dimodOpenProjectSettings = this.props.onOpenProjectSettings;
+        document.addEventListener('dragover', this.handlePartsOver);
+        document.addEventListener('drop', this.handlePartsDrop);
+        document.addEventListener('dragend', this.clearPartsDrop);
     }
     componentWillUnmount () {
         if (window.dimodOpenProjectSettings === this.props.onOpenProjectSettings) delete window.dimodOpenProjectSettings;
         this.props.vm.runtime.off('DIMOD_ANIMATIONS_CHANGED', this.handleAnimationsChanged);
         this.props.vm.off('targetsUpdate', this.handleAnimationsChanged);
         cancelAnimationFrame(this.thumbRaf);
+        document.removeEventListener('dragover', this.handlePartsOver);
+        document.removeEventListener('drop', this.handlePartsDrop);
+        document.removeEventListener('dragend', this.clearPartsDrop);
+    }
+    partsTarget (e) {
+        if (!e.dataTransfer || !Array.from(e.dataTransfer.types).includes(PARTS_MIME) || !e.target.closest) return null;
+        return e.target.closest('[data-dimod-asset-kind="animation"] [data-dimod-asset-index]');
+    }
+    clearPartsDrop () {
+        if (this.dropEl) this.dropEl.classList.remove(styles.partsDrop);
+        this.dropEl = null;
+    }
+    handlePartsOver (e) {
+        const el = this.partsTarget(e);
+        if (el !== this.dropEl) this.clearPartsDrop();
+        if (!el) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        el.classList.add(styles.partsDrop);
+        this.dropEl = el;
+    }
+    handlePartsDrop (e) {
+        const el = this.partsTarget(e);
+        this.clearPartsDrop();
+        if (!el) return;
+        e.preventDefault();
+        const {from, groups} = JSON.parse(e.dataTransfer.getData(PARTS_MIME) || '{}');
+        const list = this.list();
+        const doc = list[Number(el.getAttribute('data-dimod-asset-index'))];
+        if (!doc || !Array.isArray(groups) || !groups.length) return;
+        if (doc.id === from) return uiToast('Those parts are already in this animation');
+        const copy = normalizeAnim(JSON.parse(serializeAnim(doc)));
+        mergeGroups(copy, groups);
+        this.setList(list.map(d => (d === doc ? copy : d)));
+        uiToast(`Copied ${groups.length} part${groups.length === 1 ? '' : 's'} to "${doc.name}"`);
     }
     handleAnimationsChanged () { this.setState(({version}) => ({version: version + 1})); }
     get host () { return this.props.vm.dimodAnimations; }

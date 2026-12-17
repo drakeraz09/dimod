@@ -73,7 +73,10 @@ class RenderedTarget extends Target {
             tintColor: 0xffffff + 1,
             // underscores because of how the set effect and get effect blocks handle the effect name
             horizontal_shear: 0,
-            vertical_shear: 0
+            vertical_shear: 0,
+            boil: 0,
+            boil_speed: 0,
+            boil_smooth: 0
         };
 
         /**

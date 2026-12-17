@@ -21,6 +21,7 @@ import {clearSelectedItems, setSelectedItems} from '../reducers/selected-items';
 import {incrementPasteOffset, setClipboardItems} from '../reducers/clipboard';
 
 const CLIP_KEY = 'dimod:paintClipboard';
+const isArt = item => !!(item.layer && item.layer.data && item.layer.data.isPaintingLayer) && !(item.data && (item.data.isHelperItem || item.data.noSelect));
 let clipStamp = 0;
 let lastImage = null;
 const readSharedClip = () => {
@@ -84,7 +85,7 @@ const CopyPasteHOC = function (WrappedComponent) {
                     if (!raster) return;
                     selectedItems.push(raster);
                 } else {
-                    selectedItems = getAllRootItems();
+                    selectedItems = getAllRootItems().filter(isArt);
                 }
             }
             const clipboardItems = [];
@@ -116,7 +117,7 @@ const CopyPasteHOC = function (WrappedComponent) {
                     if (!raster) return;
                     selectedItems.push(raster);
                 } else {
-                    selectedItems = getAllRootItems();
+                    selectedItems = getAllRootItems().filter(isArt);
                 }
             }
             const clipboardItems = [];
@@ -204,7 +205,8 @@ const CopyPasteHOC = function (WrappedComponent) {
             let items = [];
             for (let i = 0; i < this.props.clipboardItems.length; i++) {
                 const item = paper.Base.importJSON(this.props.clipboardItems[i]);
-                if (item) {
+                if (item && item.data && (item.data.isHelperItem || item.data.noSelect)) item.remove();
+                else if (item) {
                     items.push(item);
                 }
             }

@@ -143,6 +143,7 @@ const base = {
     },
     output: {
         library: 'GUI',
+        hashSalt: 'stalebr1',
         filename: process.env.NODE_ENV === 'production' ? 'js/[name].[contenthash].js' : 'js/[name].js?v=[hash]',
         chunkFilename: process.env.NODE_ENV === 'production' ? 'js/[name].[contenthash].js' : 'js/[name].js?v=[chunkhash]',
         publicPath: root
