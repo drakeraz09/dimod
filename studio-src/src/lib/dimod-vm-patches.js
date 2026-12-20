@@ -1,5 +1,6 @@
 import {installTileMapsVM} from './dimod-tilemaps.js';
 import {installShadersVM} from './dimod-shader-blocks.js';
+import {installAchievementsVM} from './dimod-achievement-blocks.js';
 import {installBasicParticlesVM} from './dimod-particles.js';
 import log from './log';
 import {installClientBlocksVM} from './dimod-server-blocks';
@@ -127,6 +128,7 @@ const patchVM = vm => {
     installBasicParticlesVM(vm);
     installTileMapsVM(vm);
     installShadersVM(vm);
+    installAchievementsVM(vm);
     installBlockSpaceBlocksVM(vm);
     installBlockspaceRuntime(vm);
     installScenesVM(vm);

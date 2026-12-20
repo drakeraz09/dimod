@@ -1233,6 +1233,8 @@ const mapStateToProps = state => ({
     sprayDensity: state.scratchPaint.dimodBrush.sprayDensity,
     lineProfile: state.scratchPaint.dimodBrush.lineProfile,
     lineStyle: state.scratchPaint.dimodBrush.lineStyle,
+    texture: state.scratchPaint.dimodBrush.texture,
+    textureSize: state.scratchPaint.dimodBrush.textureSize,
     lassoSmoothing: state.scratchPaint.dimodBrush.lassoSmoothing,
     warpGrid: state.scratchPaint.dimodBrush.warpGrid,
     fillPrimary: state.scratchPaint.color.fillColor.primary,

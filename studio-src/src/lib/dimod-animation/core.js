@@ -470,6 +470,11 @@ function normalizeAnim(a) {
     groups: [],
   };
   if (a.trueBitmapSize) doc.trueBitmapSize = true;
+  if (Array.isArray(a.swaps)) {
+    const sw = a.swaps.filter((x) => x && typeof x.name === "string" && x.name && x.map && typeof x.map === "object")
+      .map((x) => ({ name: x.name, map: Object.fromEntries(Object.entries(x.map).filter(([, v]) => typeof v === "string" && v)) }));
+    if (sw.length) doc.swaps = sw;
+  }
   if (a.canvasOffsetX) doc.canvasOffsetX = +a.canvasOffsetX || 0;
   if (a.canvasOffsetY) doc.canvasOffsetY = +a.canvasOffsetY || 0;
   if (Array.isArray(a.events)) {
@@ -589,20 +594,29 @@ function findGroupSprite(runtime, g) {
   }
   return null;
 }
-function bindingsFor(runtime, compiled, target, ownerSprite = null) {
+function swapFor(doc, sprite, name) {
+  if (!name) return null;
+  const find = (d) => d && Array.isArray(d.swaps) && d.swaps.find((x) => x.name === name);
+  const hit = find(doc) || ((sprite && sprite.dimodAnimations) || []).map(find).find(Boolean);
+  return hit ? hit.map : null;
+}
+function bindingsFor(runtime, compiled, target, ownerSprite = null, swap) {
   const cacheKey = "_ks5Bind";
   const holder = target || compiled;
   let c = holder[cacheKey];
   const sprite = ownerSprite || (target && target.sprite);
-  if (c && c.compiled === compiled && c.epoch === epoch && c.sprite === sprite) return c.list;
+  const sw = swap === undefined ? (target && target.ks5Swap) || "" : swap || "";
+  if (c && c.compiled === compiled && c.epoch === epoch && c.sprite === sprite && c.sw === sw) return c.list;
+  const map = swapFor(compiled.doc, sprite, sw);
   const list = compiled.groups.map((cg) => {
     const g = cg.src;
     if (Array.isArray(g.vectors)) return vectorBinding(runtime, g);
     if (g.kind) return kindBinding(runtime, compiled, g);
-    const sp = g.spriteName === THIS_SPRITE ? sprite : findGroupSprite(runtime, g);
-    return bindingForSprite(sp);
+    const b = bindingForSprite(g.spriteName === THIS_SPRITE ? sprite : findGroupSprite(runtime, g));
+    if (!b || !map) return b;
+    return { ...b, costumes: b.costumes.map((x, i) => { const j = b.byName.get(map[b.names[i]]); return j === undefined ? x : b.costumes[j]; }) };
   });
-  holder[cacheKey] = { compiled, epoch, sprite, list };
+  holder[cacheKey] = { compiled, epoch, sprite, sw, list };
   return list;
 }
 function refreshGroupCostumeInfo(g, binding) {

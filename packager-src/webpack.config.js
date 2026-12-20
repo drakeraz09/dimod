@@ -148,6 +148,8 @@ const makeScaffolding = ({full}) => ({
     modules: [path.resolve(__dirname, 'src', 'build', 'inline-worker-loader'), 'node_modules'],
   },
   plugins: [
+    new webpack.NormalModuleReplacementPlugin(/^\.\.?\/dimod-ui(\.js)?$/, path.resolve(__dirname, 'src', 'dimod', 'player-ui.js')),
+    new webpack.NormalModuleReplacementPlugin(/^\.\.?\/dimod-shader-ui(\.js)?$/, path.resolve(__dirname, 'src', 'dimod', 'player-shader-ui.js')),
     ...(buildId ? [new AddBuildIDToOutputPlugin(buildId)] : []),
     ...(full ? [new StudioLibDepsPlugin()] : []),
     ...(process.env.BUNDLE_ANALYZER === (full ? 'scaffolding-full' : 'scaffolding-min') ? [new BundleAnalyzerPlugin()] : [])

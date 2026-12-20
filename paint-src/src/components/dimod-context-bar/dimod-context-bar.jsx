@@ -41,6 +41,7 @@ import {
     brushSource,
     profileWidth
 } from '../../dimod/core';
+import {getGrains, grainIcon, isGrain} from '../../dimod/texture';
 import linearIcon from './icons/gradient-linear.svg';
 import radialIcon from './icons/gradient-radial.svg';
 import smoothIcon from './icons/gradient-smooth.svg';
@@ -278,6 +279,10 @@ const messages = defineMessages({
         description: 'Hint in the outline shape menu in the select tool',
         id: 'paint.contextBar.dimodOutlineProfileSelect'
     },
+    texture: {defaultMessage: 'Texture', description: 'Button that opens the grain texture picker', id: 'paint.contextBar.dimodTexture'},
+    strokeToFill: {defaultMessage: 'Turn the outline into a fill', description: 'Button that turns a textured or brush outline into a filled shape', id: 'paint.contextBar.dimodStrokeToFill'},
+    textureNone: {defaultMessage: 'No texture', description: 'Texture picker option that turns texture off', id: 'paint.contextBar.dimodTextureNone'},
+    textureSize: {defaultMessage: 'Grain %', description: 'Scale of the grain texture, in percent', id: 'paint.contextBar.dimodTextureSize'},
     lineStyle: {defaultMessage: 'Line style', description: 'Button that opens the dashed/dotted line choices', id: 'paint.contextBar.dimodLineStyle'},
     lineSOLID: {defaultMessage: 'Solid', description: 'Line style', id: 'paint.contextBar.dimodLineSolid'},
     lineDASHED: {defaultMessage: 'Dashed', description: 'Line style', id: 'paint.contextBar.dimodLineDashed'},
@@ -1303,6 +1308,63 @@ LineStyleBody.propTypes = {
     f: PropTypes.func.isRequired,
     onChange: PropTypes.func.isRequired
 };
+const STROKE_TO_FILL_ICON = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M3 14c3-7 6 3 9-4" fill="none" stroke="#575e75" ' +
+    'stroke-width="2.4" stroke-linecap="round"/><path d="M13.5 6.5l3 3M16.5 6.5l-3 3" stroke="#575e75" stroke-width="1.4" ' +
+    'stroke-linecap="round"/><circle cx="15" cy="15" r="3" fill="#575e75"/></svg>')}`;
+const NO_TEXTURE_ICON = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#575e75"/></svg>')}`;
+const textureMenu = (props, f, apply) => {
+    const current = isGrain(props.texture) ? props.texture : null;
+    const size = props.textureSize || 1;
+    const set = (key, next) => {
+        props.onBrushOption('texture', key);
+        props.onBrushOption('textureSize', next);
+        if (apply && props.onApplyTexture) { setHistoryLabel('texture'); props.onApplyTexture(key, next); }
+    };
+    return (
+        <BarBubble
+            active={Boolean(current)}
+            icon={current ? grainIcon(current) : NO_TEXTURE_ICON}
+            iconClassName={styles.brushThumb}
+            title={f(messages.texture)}
+        >
+            {() => (
+                <div className={styles.lineStyleBody}>
+                    <div className={styles.lineStyleRow}>
+                        <BubbleTile
+                            active={!current}
+                            icon={NO_TEXTURE_ICON}
+                            iconClassName={styles.brushThumb}
+                            title={f(messages.textureNone)}
+                            onClick={() => set(null, size)}
+                        />
+                        {getGrains().map(grain => (
+                            <BubbleTile
+                                active={current === grain.key}
+                                icon={grainIcon(grain.key)}
+                                iconClassName={styles.brushThumb}
+                                key={grain.key}
+                                title={grain.name}
+                                onClick={() => set(grain.key, size)}
+                            />
+                        ))}
+                    </div>
+                    <div className={styles.lineStyleRow}>
+                        <Field label={f(messages.textureSize)}>
+                            <NumberField
+                                max={400}
+                                min="25"
+                                value={Math.round(size * 100)}
+                                onSubmit={v => set(current, Math.max(0.25, Math.min(4, (Number(v) || 100) / 100)))}
+                            />
+                        </Field>
+                    </div>
+                </div>
+            )}
+        </BarBubble>
+    );
+};
 const lineStyleMenu = (props, f, apply) => {
     const current = lineStyleOf(props.lineStyle);
     return (
@@ -1738,6 +1800,17 @@ const DimodContextBarInner = props => {
                 {bitmap ? null : alignMenu(props, f)}
                 {bitmap ? null : profileMenu(props, f, true)}
                 {bitmap ? null : lineStyleMenu(props, f, true)}
+                {bitmap ? null : textureMenu(props, f, true)}
+                {bitmap ? null : (
+                    <BarGroup>
+                        <BarButton
+                            disabled={!(props.selectionCount > 0)}
+                            icon={STROKE_TO_FILL_ICON}
+                            title={f(messages.strokeToFill)}
+                            onClick={labelled('strokeToFill', props.onStrokeToFill)}
+                        />
+                    </BarGroup>
+                )}
                 {bitmap ? effectButtons(props, f) : null}
                 {bitmap ? null : (
                     <BarGroup>
@@ -1858,6 +1931,7 @@ const DimodContextBarInner = props => {
                     </Field>
                 ) : null}
                 {brushPicker(props, f, bitmap)}
+                {bitmap ? null : textureMenu(props, f, false)}
             </div>
         );
         break;
@@ -1895,6 +1969,7 @@ const DimodContextBarInner = props => {
                 </Field>
                 {profileMenu(props, f, false)}
                 {lineStyleMenu(props, f, false)}
+                {textureMenu(props, f, false)}
             </div>
         );
         break;
@@ -1911,6 +1986,7 @@ const DimodContextBarInner = props => {
         content = (
             <div className={styles.options}>
                 {lineStyleMenu(props, f, false)}
+                {textureMenu(props, f, false)}
                 <Field label={f(messages.corners)}>
                     <NumberField
                         max={1000}
@@ -2086,6 +2162,7 @@ const DimodContextBarInner = props => {
         content = (
             <div className={styles.options}>
                 {lineStyleMenu(props, f, false)}
+                {textureMenu(props, f, false)}
                 <Hint>{f(messages.shapeHint)}</Hint>
             </div>
         );
@@ -2095,12 +2172,18 @@ const DimodContextBarInner = props => {
             <div className={styles.options}>
                 {profileMenu(props, f, false)}
                 {lineStyleMenu(props, f, false)}
+                {textureMenu(props, f, false)}
                 <Hint>{f(messages.lineHint)}</Hint>
             </div>
         );
         break;
     case Modes.FILL:
-        content = <Hint>{f(messages.fillHint)}</Hint>;
+        content = (
+            <div className={styles.options}>
+                {textureMenu(props, f, false)}
+                <Hint>{f(messages.fillHint)}</Hint>
+            </div>
+        );
         break;
     case Modes.BIT_FILL:
         content = (
@@ -2200,6 +2283,10 @@ DimodContextBarInner.propTypes = {
     onApplyLineProfile: PropTypes.func,
     lineProfile: PropTypes.string,
     lineStyle: PropTypes.object,
+    onApplyTexture: PropTypes.func,
+    onStrokeToFill: PropTypes.func,
+    texture: PropTypes.string,
+    textureSize: PropTypes.number,
     onApplyLineStyle: PropTypes.func,
     lassoSmoothing: PropTypes.number,
     warpGrid: PropTypes.number,

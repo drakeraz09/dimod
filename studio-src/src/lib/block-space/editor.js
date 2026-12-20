@@ -1070,6 +1070,12 @@ declare class WorldApi {
     /** Sprite shaders you name yourself, plus a shader over the whole stage. */
     readonly shaders: ShaderApi;
 
+    // ---- achievements
+    /** This game's achievements (set them up on its Edit page). */
+    readonly achievements: AchievementsApi;
+    /** This game's leaderboards (set them up on its Edit page). */
+    readonly leaderboards: LeaderboardsApi;
+
     // ---- animations
     /** An animation from a value or "Sprite/name" (world has none of its own). */
     animation(animation: AnimationLike): Animation;
@@ -1206,6 +1212,51 @@ interface PositionFields {
  * sprites the normal way (a variable, me.hold(), a world value) instead of naming it.
  * @example const heart = await Skin.fromURL("https://example.com/heart.png"); me.skin = heart;
  */
+/** world.achievements */
+declare class AchievementsApi {
+    /** Gives the player an achievement by id. Does nothing if they have it or aren't logged in. @example world.achievements.give("first-win") */
+    give(id: string): Promise<void>;
+    /** Takes one away. @example world.achievements.take("first-win") */
+    take(id: string): Promise<void>;
+    /** Takes all of them away. */
+    takeAll(): Promise<void>;
+    /** @example if (world.achievements.has("first-win")) log("old player") */
+    has(id: string): boolean;
+    /** Every achievement, with got: true for the ones the player has. Locked secret ones have no description. */
+    readonly list: Achievement[];
+    /** Resolves once the list has loaded. @example await world.achievements.ready */
+    readonly ready: Promise<void>;
+    /** Turns the unlock popup on or off. */
+    popups: boolean;
+    /**
+     * The popup's look. Set any of it.
+     * @example world.achievements.popup = {background: "#222", text: "gold", where: "bottom", rounding: 8, seconds: 3}
+     */
+    popup: {background?: string, text?: string, where?: "top right" | "top left" | "bottom right" | "bottom left" | "top" | "bottom", rounding?: number, seconds?: number, css?: string};
+}
+interface Achievement {
+    id: string;
+    name: string;
+    description: string;
+    icon: string | null;
+    secret: boolean;
+    got: boolean;
+}
+/** world.leaderboards */
+declare class LeaderboardsApi {
+    /** Sends a score. Only the player's best is kept. @example world.leaderboards.submit("high-score", points) */
+    submit(id: string, score: number): Promise<void>;
+    /** Deletes the player's score. */
+    remove(id: string): Promise<void>;
+    /** The player's best, or null. */
+    best(id: string): number | null;
+    /** The player's place, or null. @example const place = await world.leaderboards.rank("high-score") */
+    rank(id: string): Promise<number | null>;
+    /** The top n (50 max). @example for (const row of await world.leaderboards.top("high-score", 5)) log(row.rank, row.name, row.score) */
+    top(id: string, n?: number): Promise<{rank: number, name: string, score: number}[]>;
+    /** Every leaderboard. */
+    readonly list: {id: string, name: string, lowerWins: boolean, format: "number" | "time"}[];
+}
 /** world.shaders */
 declare class ShaderApi {
     /**
@@ -2238,6 +2289,12 @@ const WORLD_EVENTS = [
         params: [param('scene', 'SceneApi', 'the scene')],
         filter: optional('the scene name', 'Level 2'),
         example: 'world.on("scene", "Level 2", scene => {\n    log("now in", scene.name);\n});'
+    }),
+    event('achievement', 'The player collected an achievement.', {
+        params: [param('achievement', 'Achievement', 'the one they got')],
+        filter: optional('the achievement id', 'first-win'),
+        notes: 'Test unlocks in the editor fire it too.',
+        example: 'world.on("achievement", "first-win", a => {\n    me.say(a.name, 2);\n});'
     }),
     event('resize', 'The stage size changed.', {
         params: [param('width', 'number', ''), param('height', 'number', '')],

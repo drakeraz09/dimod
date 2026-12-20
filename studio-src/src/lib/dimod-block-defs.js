@@ -26,6 +26,9 @@ const EXTRA = {
     colorAt: 'sensing_dimod_colorat',
     split: 'operator_dimod_split',
     repeatText: 'operator_dimod_repeattext',
+    typeOf: 'operator_dimod_typeof',
+    isString: 'operator_dimod_isstring',
+    isFloat: 'operator_dimod_isfloat',
     ifNot: 'control_dimod_ifnot',
     broadcastWith: 'event_dimodbc_broadcast',
     broadcastWithWait: 'event_dimodbc_broadcastandwait',
@@ -37,6 +40,13 @@ const EXTRA = {
 const PLAIN_HAT = 'event_whenbroadcastreceived';
 const MAX_REPEAT_LENGTH = 1e7;
 const num = Cast.toNumber;
+const typeOf = v => {
+    if (v && typeof v === 'object') return v.customId ? v.customId.replace(/^jw/, '').toLowerCase() : Array.isArray(v) ? 'array' : 'object';
+    if (typeof v === 'boolean' || v === 'true' || v === 'false') return 'boolean';
+    if (typeof v === 'number') return 'number';
+    if (v === undefined || v === null) return 'nothing';
+    return String(v).trim() !== '' && isFinite(Number(v)) ? 'number' : 'string';
+};
 const touchingAtAll = (target, thing) => {
     const renderer = target.renderer;
     if (!renderer || target.isStage) return false;
@@ -178,6 +188,9 @@ const installExtraBlocksVM = vm => {
         const parts = Cast.toString(args.TEXT).split(Cast.toString(args.DIV));
         return vm.jwArray ? new vm.jwArray.Type(parts, true) : JSON.stringify(parts);
     };
+    p[EXTRA.typeOf] = args => typeOf(args.VALUE);
+    p[EXTRA.isString] = args => typeOf(args.VALUE) === 'string';
+    p[EXTRA.isFloat] = args => typeOf(args.VALUE) === 'number' && !Number.isInteger(Number(args.VALUE));
     p[EXTRA.repeatText] = args => {
         const text = Cast.toString(args.TEXT);
         if (!text) return '';
@@ -249,7 +262,7 @@ const installExtraBlocksVM = vm => {
         EXTRA.colorAt, EXTRA.split, EXTRA.repeatText, EXTRA.messageMenu, EXTRA.broadcastData,
         EXTRA.mapRange, EXTRA.wrap, EXTRA.roundTo, EXTRA.commas, EXTRA.distance, EXTRA.angle,
         EXTRA.width, EXTRA.height, EXTRA.secondsSince2000, EXTRA.fps, EXTRA.deltaTime, EXTRA.focused,
-        EXTRA.touchingAtAll, EXTRA.ifNot, EXTRA.blendMode
+        EXTRA.touchingAtAll, EXTRA.ifNot, EXTRA.blendMode, EXTRA.typeOf, EXTRA.isString, EXTRA.isFloat
     );
 };
 const input = name => ({type: 'input_value', name});
@@ -371,6 +384,24 @@ const defineExtraBlocks = ScratchBlocks => {
         outputShape: ScratchBlocks.OUTPUT_SHAPE_ROUND,
         extensions: ['colours_control']
     });
+    define(EXTRA.typeOf, {
+        message0: 'typeof %1',
+        args0: [input('VALUE')],
+        tooltip: 'number, string, boolean, array or object',
+        extensions: ['colours_operators', 'output_string']
+    });
+    define(EXTRA.isString, {
+        message0: '%1 is string?',
+        args0: [input('VALUE')],
+        tooltip: 'True for text that isn\'t a number or true/false',
+        extensions: ['colours_operators', 'output_boolean']
+    });
+    define(EXTRA.isFloat, {
+        message0: '%1 is float?',
+        args0: [input('VALUE')],
+        tooltip: 'True for numbers with something after the dot, like 3.14 (1.0 counts as 1)',
+        extensions: ['colours_operators', 'output_boolean']
+    });
     define(EXTRA.repeatText, {
         message0: 'repeat %1 %2 times',
         args0: ['TEXT', 'TIMES'].map(input),
@@ -444,6 +475,9 @@ const defineExtraBlocks = ScratchBlocks => {
 const numShadow = (name, value) => `<value name="${name}"><shadow type="math_number"><field name="NUM">${value}</field></shadow></value>`;
 const pos = (x, y, sx = 'X', sy = 'Y') => numShadow(sx, x) + numShadow(sy, y);
 const extraOperatorsXML = () => `
+        <block type="${EXTRA.typeOf}">${textShadow('VALUE', 'apple')}</block>
+        <block type="${EXTRA.isString}">${textShadow('VALUE', 'apple')}</block>
+        <block type="${EXTRA.isFloat}">${textShadow('VALUE', '3.14')}</block>
         <sep gap="36"/>
         <block type="${EXTRA.mapRange}">${numShadow('X', 50)}${numShadow('A', 0)}${numShadow('B', 100)}${numShadow('C', 0)}${numShadow('D', 1)}</block>
         <block type="${EXTRA.wrap}">${numShadow('X', 370)}${numShadow('MIN', 0)}${numShadow('MAX', 360)}</block>

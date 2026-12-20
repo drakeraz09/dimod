@@ -13,6 +13,7 @@ import extensionTags from '../lib/libraries/extension-tags';
 import LibraryComponent from '../components/library/library.jsx';
 import extensionIcon from '../components/action-menu/icon--sprite.svg';
 import {askAlert, askConfirm} from '../lib/dimod-ui';
+import {getDimodCustomLibrary} from '../lib/dimod-project';
 
 const messages = defineMessages({
     extensionTitle: {
@@ -46,6 +47,21 @@ const messages = defineMessages({
 
 // Only trust loading extension links from these origins.
 // For user-made libraries.
+let fromLibrary = [];
+const libraryLoad = getDimodCustomLibrary('extension').then(list => {
+    fromLibrary = list.map(e => ({
+        name: e.name,
+        extensionId: e.extensionURL,
+        extensionURL: e.extensionURL,
+        iconURL: e.iconURL,
+        description: e.description,
+        extDeveloper: e.author,
+        tags: ['dimodlib'],
+        featured: true,
+        _unsandboxed: true
+    }));
+}, () => null);
+
 const TRUSTED_LOADEXT_ORIGINS = [
     'https://studio.penguinmod.com', // for development
     'https://extensions.penguinmod.com',
@@ -67,6 +83,7 @@ class ExtensionLibrary extends React.PureComponent {
 
     componentDidMount() {
         window.addEventListener('message', this.wrapperEventHandler);
+        if (!fromLibrary.length) libraryLoad.then(() => this.forceUpdate());
     }
     componentWillUnmount() {
         window.removeEventListener('message', this.wrapperEventHandler);
@@ -189,7 +206,7 @@ class ExtensionLibrary extends React.PureComponent {
             if (this.props.vm.extensionManager.isExtensionLoaded(extensionId)) {
                 this.props.onCategorySelected(extensionId);
             } else {
-                if (item.extensionURL && !isTrustedExtensionOrigin(url) && window.dimodExtensionApproval) {
+                if (item.extensionURL && !isTrustedExtensionOrigin(url) && !(item.tags || []).includes('dimodlib') && window.dimodExtensionApproval) {
                     const approved = await window.dimodExtensionApproval.requestApproval(url, !!item._unsandboxed);
                     if (!approved) return;
                 }
@@ -219,7 +236,7 @@ class ExtensionLibrary extends React.PureComponent {
         }
     }
     render() {
-        const extensionLibraryThumbnailData = extensionLibraryContent.map(extension => ({
+        const extensionLibraryThumbnailData = extensionLibraryContent.concat(fromLibrary).map(extension => ({
             rawURL: extension.iconURL || extensionIcon,
             disabled: extension.disabled && !this.props.liveTest,
             ...extension

@@ -92,7 +92,7 @@ class DimodServerDb extends React.Component {
     handleReload () { this.load(); }
     handleBackToList () { this.setState({open: null, error: ''}); }
     async handleClearAll () {
-        const agreed = await askConfirm('Players lose their saved data. This can\'t be undone.', {
+        const agreed = await askConfirm('Players lose their saved data, no undo', {
             title: 'Delete EVERYTHING in this game\'s database?', ok: 'Delete everything', danger: true
         });
         if (!agreed) return;
@@ -132,7 +132,7 @@ class DimodServerDb extends React.Component {
                                 <span className={styles.dbBytes}>{fmtBytes(e.bytes)}</span>
                             </button>
                         )) : (
-                            <div className={shared.logEmpty}>{q ? 'No keys match.' : 'Nothing saved yet. Use db.set("key", value) in your server code.'}</div>
+                            <div className={shared.logEmpty}>{q ? 'No keys match.' : 'Nothing saved yet'}</div>
                         )}
                         {next ? <button className={styles.dbMore} onClick={this.handleMore}>{'Load more'}</button> : null}
                     </div>
@@ -996,7 +996,7 @@ class DimodServerTab extends React.Component {
     }
     async handleEditAsCode () {
         const agreed = await askConfirm(
-            "You can't turn code back into blocks. Going back to blocks later throws the code changes away.",
+            "Going back to blocks later throws the code away",
             {title: 'Edit this as JavaScript?', ok: 'Edit as code', danger: true}
         );
         if (!agreed) return;
@@ -1114,8 +1114,8 @@ class DimodServerTab extends React.Component {
             <div className={styles.previewBanner}>
                 <span className={styles.previewText}>
                     {viewing ?
-                        'This runs on a pretend server in this tab, just for you.' :
-                        'Preview... this runs on a pretend server in this tab, just for you.'}
+                        'Pretend server in this tab' :
+                        'Preview on a pretend server in this tab'}
                 </span>
                 {!viewing && cloudLoaded ? (
                     <button className={styles.previewButton} disabled={unlocking} onClick={this.handleUnlock}>
@@ -1154,14 +1154,14 @@ class DimodServerTab extends React.Component {
                     icon: <Icon src={bracesIcon} tint />,
                     danger: true,
                     label: 'Edit as code',
-                    title: "Edit as code: write the JavaScript yourself (it can't be turned back into blocks)",
+                    title: "Edit as code (can't go back to blocks)",
                     onClick: this.handleEditAsCode
                 }) : null}
                 {mode === 'code' ? this.renderToolbarButton({
                     icon: <Icon src={icons.stackBlock} tint />,
                     danger: true,
                     label: 'Go back to blocks',
-                    title: 'Go back to blocks: the JavaScript you wrote is thrown away',
+                    title: 'Back to blocks (throws your code away)',
                     onClick: this.handleBackToBlocks
                 }) : null}
                 {this.state.isCloud ? <span className={shared.toolbarDivider} /> : null}
@@ -1169,8 +1169,8 @@ class DimodServerTab extends React.Component {
                     className={shared.iconLabelButton}
                     disabled={publishing || !unpublished}
                     title={unpublished ?
-                        'Publish changes: players and test sessions run the last published server code' :
-                        'Published: players are running this code'}
+                        'Publish so players get this code' :
+                        'Players are running this'}
                     onClick={this.handlePublish}
                 >
                     {unpublished ? <Icon src={icons.save} tint /> : <Icon src={icons.success} />}
@@ -1184,7 +1184,7 @@ class DimodServerTab extends React.Component {
         if (!logs.length) {
             return (
                 <div className={shared.logEmpty}>
-                    {'Press the green flag to test. Anything your server code logs shows up here.'}
+                    {'Logs show up here'}
                 </div>
             );
         }

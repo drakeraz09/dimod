@@ -12,6 +12,12 @@ const onReactContextMenu = function (e) {
   const ctxTarget = e.target.closest(".react-contextmenu-wrapper");
   if (!ctxTarget) return;
   let ctxMenu = ctxTarget.querySelector("nav.react-contextmenu");
+  if (!ctxMenu) {
+    const key = this.traps.getInternalKey(ctxTarget);
+    const id = ctxTarget[key]?.return?.stateNode?.props?.id;
+    ctxMenu = id && Array.prototype.find.call(document.querySelectorAll("body > nav.react-contextmenu"), (c) => c[this.traps.getInternalKey(c)]?.return?.stateNode?.props?.id === id);
+    if (!ctxMenu) return;
+  }
   let type;
   const extra = {};
   if (false && !ctxMenu && ctxTarget.closest(".monitor-overlay")) {

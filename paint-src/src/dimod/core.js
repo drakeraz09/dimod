@@ -1,5 +1,6 @@
 import paper from '@turbowarp/paper';
 import log from '../log/log';
+import {addDef, isGrain, setTexture, textureOnExport, textureOnImport} from './texture';
 const options = {
     preset: 'ROUND',
     bitPreset: 'ROUND',
@@ -11,6 +12,8 @@ const options = {
     sprayDensity: 30,
     lineProfile: 'UNIFORM',
     lineStyle: null,
+    texture: null,
+    textureSize: 1,
     lassoSmoothing: 2
 };
 const getBrushOptions = () => options;
@@ -422,6 +425,12 @@ const setLineStyle = (item, ls) => {
     item.dashOffset = ls.offset * Math.max(item.strokeWidth, 0.5);
     item.strokeCap = ls.cap;
 };
+const applyBrushTexture = item => {
+    if (isGrain(options.texture) && (item instanceof paper.PathItem || item instanceof paper.Shape)) {
+        setTexture(item, options.texture, options.textureSize);
+    }
+    return item;
+};
 const applyLineStyle = (item, ls) => {
     if (isStrokable(item) && ls && ls.type && ls.type !== 'SOLID') setLineStyle(item, ls);
     return item;
@@ -489,6 +498,9 @@ const LINE_TEXTURES = {
     'T:stars': {name: 'Stars', spacing: 120, scatter: 0, build: () => [
         new paper.Path.Star({center: [0, 0], points: 5, radius1: 0.5, radius2: 0.21, insert: false})]}
 };
+const OLD_GRAINS = {'T:chalk': 'chalk', 'T:pencil': 'pencil', 'T:charcoal': 'charcoal'};
+let restoredOutlines = 0;
+const takeRestoredOutlines = () => { const n = restoredOutlines; restoredOutlines = 0; return n; };
 const textureTips = new Map();
 const brushSource = ref => {
     if (typeof ref !== 'string') return null;
@@ -572,42 +584,90 @@ const stampPath2D = built => {
     }
     return all;
 };
-const num1 = v => String(Math.round(v * 10) / 10);
-const tipIds = new WeakMap();
-const brushSkinSvg = (doc, item, ls, built, color) => {
-    const skin = doc.createElementNS(SVG_NS, 'g');
-    const n = (tipIds.get(doc) || 0) + 1;
-    tipIds.set(doc, n);
-    const id = `dimod-tip-${ls.seed || 1}-${n}`;
-    const defs = doc.createElementNS(SVG_NS, 'clipPath');
-    const tip = doc.createElementNS(SVG_NS, 'path');
-    tip.setAttribute('d', built.src.tip.getPathData(null, 3));
-    tip.setAttribute('id', id);
-    defs.appendChild(tip);
-    skin.appendChild(defs);
-    for (const {x, y, s, a} of built.stamps) {
-        const r = a * Math.PI / 180;
-        const use = doc.createElementNS(SVG_NS, 'use');
-        use.setAttribute('href', `#${id}`);
-        use.setAttribute('transform', `matrix(${[s * Math.cos(r), s * Math.sin(r), -s * Math.sin(r), s * Math.cos(r), x, y]
-            .map(v => Math.round(v * 100) / 100).join(' ')})`);
-        skin.appendChild(use);
-    }
-    return skin;
+const hashOf = str => {
+    let h = 5381;
+    for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    return h.toString(36);
 };
-const stampPathData = built => {
-    const kids = built.src.tip.children || [built.src.tip];
-    let d = '';
-    for (const {x, y, s, a} of built.stamps) {
-        const m = new paper.Matrix().translate(x, y).rotate(a, 0, 0).scale(s, s);
-        for (const kid of kids) {
-            if (!kid.segments || !kid.segments.length) continue;
-            const clone = new paper.Path({segments: kid.segments.map(seg => seg.clone()), closed: true, insert: false});
-            clone.transform(m);
-            d += clone.getPathData(null, 2);
+const r2 = v => String(Math.round(v * 100) / 100).replace(/^(-?)0\./, '$1.');
+const r3 = v => String(Math.round(v * 1000) / 1000).replace(/^(-?)0\./, '$1.');
+const svgEl = (doc, name, attrs) => {
+    const node = doc.createElementNS(SVG_NS, name);
+    for (const k in attrs) node.setAttribute(k, attrs[k]);
+    return node;
+};
+const hugeBox = {x: '-99999', y: '-99999', width: '199998', height: '199998'};
+const stampNodes = (doc, built) => {
+    const d = built.src.tip.getPathData(null, 3);
+    const h = hashOf(d);
+    const out = [];
+    if (built.src.orient) {
+        addDef(`dtt-${h}`, () => {
+            const holder = svgEl(doc, 'clipPath', {id: `dth-${h}`});
+            holder.appendChild(svgEl(doc, 'path', {id: `dtt-${h}`, d}));
+            return holder;
+        });
+        for (const {x, y, s, a} of built.stamps) {
+            const r = a * Math.PI / 180;
+            out.push(svgEl(doc, 'use', {href: `#dtt-${h}`, transform: `matrix(${[s * Math.cos(r), s * Math.sin(r),
+                -s * Math.sin(r), s * Math.cos(r)].map(r3).concat([r2(x), r2(y)]).join(' ')})`}));
         }
+        return {nodes: out, tip: h};
     }
-    return d;
+    addDef(`dtk-${h}`, () => {
+        const marker = svgEl(doc, 'marker', {id: `dtk-${h}`, overflow: 'visible', markerUnits: 'strokeWidth', fill: '#fff'});
+        marker.appendChild(svgEl(doc, 'path', {d}));
+        return marker;
+    });
+    const bins = new Map();
+    let last = null;
+    for (const {x, y, s} of built.stamps) {
+        const q = Math.round(Math.log(s) / Math.log(1.06));
+        const pt = `${r2(x)} ${r2(y)}`.replace(/ -/g, '-');
+        bins.set(q, (bins.get(q) || '') + (last === q ? ` ${pt}` : `M${pt}`).replace(/^ -/, '-'));
+        last = q;
+    }
+    const url = `url(#dtk-${h})`;
+    bins.forEach((path, q) => out.push(svgEl(doc, 'path', {'d': path, 'fill': 'none', 'stroke-width': r3(Math.pow(1.06, q)),
+        'marker-start': url, 'marker-mid': url, 'marker-end': url})));
+    return {nodes: out, tip: h};
+};
+const brushOnExport = (item, node, ls, built) => {
+    const doc = node.ownerDocument;
+    const {nodes, tip} = stampNodes(doc, built);
+    const group = svgEl(doc, 'g', {'data-dimod-brush': JSON.stringify(Object.assign({}, ls, {w: Number(r3(item.strokeWidth)), tip}))});
+    for (const name of ['style', 'data-dimod-blend']) {
+        const value = node.getAttribute(name);
+        if (value) { group.setAttribute(name, value); node.removeAttribute(name); }
+    }
+    if (item.fillColor) group.appendChild(svgEl(doc, 'path', {'d': node.getAttribute('d'), 'stroke': 'none', 'data-dimod-brush-fill': '1'}));
+    let box = null;
+    for (const {x, y, s} of built.stamps) {
+        const r = s * 0.75;
+        const stamp = new paper.Rectangle(x - r, y - r, 2 * r, 2 * r);
+        box = box ? box.unite(stamp) : stamp;
+    }
+    box = box.unite(item.bounds).expand(2);
+    const id = `dsm-${item.id}`;
+    const body = svgEl(doc, 'g', {'mask': `url(#${id})`, 'data-dimod-brush-body': '1'});
+    body.appendChild(svgEl(doc, 'rect', {'x': r2(box.x), 'y': r2(box.y), 'width': r2(box.width), 'height': r2(box.height),
+        'fill': 'none', 'stroke': 'none', 'data-dimod-profile-skin': '1'}));
+    const reach = built.stamps.reduce((most, {s}) => Math.max(most, s), 0) * (0.75 + (ls.scatter / 100));
+    node.setAttribute('fill', 'none');
+    node.setAttribute('stroke-width', r2((2 * reach) + 2));
+    node.setAttribute('stroke-linecap', 'round');
+    node.setAttribute('stroke-linejoin', 'round');
+    body.appendChild(node);
+    const mask = svgEl(doc, 'mask', {'id': id, 'maskUnits': 'objectBoundingBox', 'maskContentUnits': 'objectBoundingBox',
+        'x': '0', 'y': '0', 'width': '1', 'height': '1', 'color-interpolation': 'sRGB'});
+    const p = v => Number(v.toPrecision(9));
+    const local = svgEl(doc, 'g', {fill: '#fff', stroke: 'none', transform:
+        `matrix(${p(1 / box.width)} 0 0 ${p(1 / box.height)} ${p(-box.x / box.width)} ${p(-box.y / box.height)})`});
+    nodes.forEach(n => local.appendChild(n));
+    mask.appendChild(local);
+    group.appendChild(mask);
+    group.appendChild(body);
+    return group;
 };
 const bakeBrush = item => {
     const ls = brushOf(item);
@@ -660,6 +720,29 @@ const bakeBrush = item => {
     compound.strokeColor = null;
     return compound;
 };
+const strokeToFill = item => {
+    if (!isOutlined(item)) return null;
+    const brush = brushOf(item);
+    let shape = brush ? bakeBrush(item) : profileShape(item, getLineProfile(item) || LineProfiles.UNIFORM);
+    if (!shape) return null;
+    if (!brush) {
+        shape = shape.unite(new paper.Path({insert: false}), {insert: false});
+        (shape.children || [shape]).forEach(path => path.simplify && path.simplify(0.3));
+        shape.fillColor = item.strokeColor.clone();
+    }
+    shape.strokeColor = null;
+    shape.opacity = item.opacity;
+    shape.blendMode = item.blendMode;
+    if (item.data && item.data.dimodTex) shape.data = {dimodTex: {t: item.data.dimodTex.t, m: item.data.dimodTex.m.slice()}};
+    shape.insertAbove(item);
+    if (item.fillColor) {
+        item.strokeColor = null;
+        delete item.data.dimodLine;
+        delete item.data.dimodProfile;
+        item.dashArray = [];
+    } else item.remove();
+    return shape;
+};
 const padBrushBounds = Klass => {
     const original = Klass.prototype._getBounds;
     Klass.prototype._getBounds = function (matrix, options) {
@@ -677,8 +760,10 @@ const hasLineSkin = item => Boolean(getLineProfile(item) || brushOf(item));
 const skinFor = item => {
     const profile = getLineProfile(item);
     const brush = brushOf(item);
+    const version = item instanceof paper.CompoundPath ?
+        `${item.id}:${item._children.map(child => `${child.id}.${child._version}`).join(',')}` : `${item.id}:${item._version}`;
     const key = [profile, JSON.stringify(brush), item.strokeWidth, solidCss(item.strokeColor),
-        item.fillColor ? solidCss(item.fillColor) : '', item.getPathData()].join('|');
+        item.fillColor ? solidCss(item.fillColor) : '', version].join('|');
     const cached = item.__dimodSkin;
     if (cached && cached.key === key) return cached;
     let outline = null;
@@ -717,42 +802,71 @@ const drawProfiled = Klass => {
 };
 drawProfiled(paper.Path);
 drawProfiled(paper.CompoundPath);
+const dropSkin = Klass => {
+    const original = Klass.prototype._changed;
+    Klass.prototype._changed = function (flags, ...rest) {
+        if (flags & 8) {
+            if (this.__dimodSkin) this.__dimodSkin = null;
+            if (this._parent instanceof paper.CompoundPath && this._parent.__dimodSkin) this._parent.__dimodSkin = null;
+        }
+        return original.call(this, flags, ...rest);
+    };
+};
+dropSkin(paper.Path);
+dropSkin(paper.CompoundPath);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const profileOnExport = (item, node) => {
-    if (node.setAttribute && item.blendMode && item.blendMode !== 'normal') {
+    if (!node.setAttribute) return node;
+    if (item.blendMode && item.blendMode !== 'normal') {
         node.setAttribute('data-dimod-blend', item.blendMode);
         node.setAttribute('style', `${node.getAttribute('style') || ''};mix-blend-mode:${item.blendMode}`.replace(/^;/, ''));
     }
-    if (item.data && item.data.dimodSymbol && node.setAttribute) node.setAttribute('data-dimod-symbol', JSON.stringify(item.data.dimodSymbol));
-    const profile = getLineProfile(item);
+    if (item.data && item.data.dimodSymbol) node.setAttribute('data-dimod-symbol', JSON.stringify(item.data.dimodSymbol));
+    if (!node.ownerDocument) return node;
     const brush = brushOf(item);
-    if ((!profile && !brush) || !node.ownerDocument) return node;
-    const built = brush ? brushStamps(item, brush) : null;
-    const shape = brush ? null : profileShape(item, profile);
-    if (!built && !shape) return node;
+    const built = brush && item._matrix.isIdentity() ? brushStamps(item, brush) : null;
+    if (built) return textureOnExport(item, brushOnExport(item, node, brush, built));
+    if (brush) node.setAttribute('data-dimod-brush', JSON.stringify(brush));
+    const profile = getLineProfile(item);
+    const shape = profile ? profileShape(item, profile) : null;
+    if (!shape) return textureOnExport(item, node);
     const doc = node.ownerDocument;
     const paint = node.getAttribute('stroke') || solidCss(item.strokeColor);
     const alpha = node.getAttribute('stroke-opacity');
-    const flat = built && (item.strokeColor.type === 'gradient' || item.strokeColor.alpha < 1);
-    const group = doc.createElementNS(SVG_NS, 'g');
-    if (profile) group.setAttribute('data-dimod-profile', profile);
-    if (brush) group.setAttribute('data-dimod-brush', JSON.stringify(brush));
+    const group = svgEl(doc, 'g', {'data-dimod-profile': profile});
+    for (const name of ['opacity', 'style', 'data-dimod-blend']) {
+        const value = node.getAttribute(name);
+        if (value) { group.setAttribute(name, value); node.removeAttribute(name); }
+    }
     node.setAttribute('stroke', 'none');
-    const skin = built && !flat ? brushSkinSvg(doc, item, brush, built, paint) :
-        doc.createElementNS(SVG_NS, 'path');
-    if (shape) skin.setAttribute('d', shape.getPathData(null, 3));
-    if (flat) skin.setAttribute('d', stampPathData(built));
+    const skin = svgEl(doc, 'path', {'d': shape.getPathData(null, 3), 'fill': paint, 'stroke': 'none',
+        'data-dimod-profile-skin': '1'});
     if (node.getAttribute('transform')) skin.setAttribute('transform', node.getAttribute('transform'));
-    skin.setAttribute('fill', paint);
     if (alpha && alpha !== '1') skin.setAttribute('fill-opacity', alpha);
-    skin.setAttribute('stroke', 'none');
-    skin.setAttribute('data-dimod-profile-skin', '1');
     group.appendChild(node);
     group.appendChild(skin);
-    return group;
+    return textureOnExport(item, group);
+};
+const adoptTip = (ls, node) => {
+    if (!ls.tip || typeof ls.brush !== 'string' || ls.brush.indexOf(PREFIX) !== 0 || brushSource(ls.brush)) return;
+    const root = node.ownerSVGElement || node.ownerDocument;
+    const tip = root && root.querySelector && root.querySelector(`[id="dtt-${ls.tip}"], [id="dtk-${ls.tip}"] path`);
+    const d = tip && tip.getAttribute('d');
+    if (!d) return;
+    const svg = `<svg xmlns="${SVG_NS}" viewBox="-0.6 -0.6 1.2 1.2"><path d="${d}"/></svg>`;
+    addRemoteBrush({id: ls.brush.slice(PREFIX.length), name: 'Brush', svg, spacing: ls.spacing, scatter: ls.scatter,
+        mask: `data:image/svg+xml,${encodeURIComponent(svg)}`});
 };
 const profileOnImport = (node, item) => {
     if (!node.getAttribute || !item) return item;
+    textureOnImport(node, item);
+    const tex = item.data && item.data.dimodTex;
+    const old = tex && Object.keys(OLD_GRAINS).find(ref => OLD_GRAINS[ref] === tex.t);
+    if (old && tex.m[0] === 1 && tex.m[1] === 0 && tex.m[2] === 0 && tex.m[3] === 1 && isOutlined(item)) {
+        delete item.data.dimodTex;
+        restoredOutlines++;
+        setLineStyle(item, {type: 'BRUSH', brush: old, seed: 1 + Math.floor(Math.random() * 1e6)});
+    }
     const blend = node.getAttribute('data-dimod-blend');
     if (blend) item.blendMode = blend;
     const symbol = node.getAttribute('data-dimod-symbol');
@@ -761,40 +875,68 @@ const profileOnImport = (node, item) => {
         }
         return item;
     }
-    if (node.getAttribute('data-dimod-profile-skin')) {
+    for (const [attr, key] of [['data-dimod-profile-skin', 'dimodSkin'], ['data-dimod-brush-fill', 'dimodBrushFill'],
+        ['data-dimod-brush-body', 'dimodBrushBody']]) {
+        if (!node.getAttribute(attr)) continue;
         if (!item.data) item.data = {};
-        item.data.dimodSkin = true;
+        item.data[key] = true;
         return item;
     }
     const profile = node.getAttribute('data-dimod-profile');
     const brushAttr = node.getAttribute('data-dimod-brush');
-    if ((!profile && !brushAttr) || !(item instanceof paper.Group)) return item;
-    item.children.filter(child => child.data && child.data.dimodSkin).forEach(child => child.remove());
-    const spine = item.children.find(child => child instanceof paper.Path || child instanceof paper.CompoundPath);
-    if (!spine) return item;
-    const stroke = node.getAttribute('stroke');
-    if (stroke && stroke !== 'none') {
-        const color = new paper.Color(stroke);
-        const alpha = parseFloat(node.getAttribute('stroke-opacity'));
-        if (alpha >= 0 && alpha < 1) color.alpha = alpha;
-        spine.strokeColor = color;
+    if (!profile && !brushAttr) return item;
+    let ls = null;
+    try { ls = brushAttr ? JSON.parse(brushAttr) : null; } catch (e) {
     }
-    const width = parseFloat(node.getAttribute('stroke-width'));
-    if (width > 0) spine.strokeWidth = width;
-    const cap = node.getAttribute('stroke-linecap');
-    if (cap) spine.strokeCap = cap;
-    const join = node.getAttribute('stroke-linejoin');
-    if (join) spine.strokeJoin = join;
-    const opacity = parseFloat(node.getAttribute('opacity'));
-    if (opacity >= 0 && opacity < 1) spine.opacity = opacity;
-    spine.remove();
-    if (!spine.data) spine.data = {};
-    if (profile) spine.data.dimodProfile = profile;
-    if (brushAttr) {
-        try { spine.data.dimodLine = lineStyleOf(JSON.parse(brushAttr)); } catch (e) {
+    const finish = spine => {
+        if (!spine.data) spine.data = {};
+        if (profile) spine.data.dimodProfile = profile;
+        if (ls) {
+            adoptTip(ls, node);
+            spine.data.dimodLine = lineStyleOf(ls);
         }
+        return spine;
+    };
+    if (!(item instanceof paper.Group)) return item instanceof paper.PathItem ? finish(item) : item;
+    const kids = item.children.reduce((all, child) =>
+        all.concat(child.data && child.data.dimodBrushBody ? child.children : [child]), []);
+    const marked = key => kids.find(child => child.data && child.data[key]);
+    const skin = marked('dimodSkin');
+    const fill = marked('dimodBrushFill');
+    const spine = kids.find(child => (child instanceof paper.Path || child instanceof paper.CompoundPath) &&
+        !(child.data && (child.data.dimodSkin || child.data.dimodBrushFill)));
+    if (!spine) return item;
+    if (ls && ls.w > 0) {
+        spine.strokeWidth = ls.w;
+        spine.fillColor = fill && fill.fillColor ? fill.fillColor.clone() : null;
+    } else {
+        const stroke = node.getAttribute('stroke');
+        if (stroke && stroke !== 'none' && !/^url\(/.test(stroke)) {
+            const color = new paper.Color(stroke);
+            const alpha = parseFloat(node.getAttribute('stroke-opacity'));
+            if (alpha >= 0 && alpha < 1) color.alpha = alpha;
+            spine.strokeColor = color;
+        } else if (/^url\(/.test(stroke || '') && item._style._values.strokeColor) {
+            spine.strokeColor = item._style._values.strokeColor.clone();
+        } else if (skin && !spine.strokeColor) {
+            const color = skin.fillColor || (skin.children && skin.children.map(c => c.fillColor).find(Boolean));
+            if (color) spine.strokeColor = color.clone();
+        }
+        const width = parseFloat(node.getAttribute('stroke-width'));
+        if (width > 0) spine.strokeWidth = width;
+        const cap = node.getAttribute('stroke-linecap');
+        if (cap) spine.strokeCap = cap;
+        const join = node.getAttribute('stroke-linejoin');
+        if (join) spine.strokeJoin = join;
     }
-    return spine;
+    if (item.opacity < 1) spine.opacity = item.opacity;
+    if (item.blendMode && item.blendMode !== 'normal') spine.blendMode = item.blendMode;
+    spine.remove();
+    if (item.data && item.data.dimodTex) {
+        if (!spine.data) spine.data = {};
+        spine.data.dimodTex = item.data.dimodTex;
+    }
+    return finish(spine);
 };
 const MAX_IMAGES = 48;
 let lines = [];
@@ -994,4 +1136,4 @@ const pruneDoc = function (doc, presentDids) {
         link.members.every(member => presentDids.has(member.did)));
     return doc;
 };
-export {addRemoteBrush, bakeBrush, getTextureBrushes, getLineTextures, tipIcon, brushSource, ID_LENGTH, ID_PREFIX, LINE_STYLES, LineProfiles, applyLineStyle, lineDash, lineStyleOf, readLineStyle, setLineStyle, MARKER, MAX_IMAGES, VERSION, addCustomBrushFromFile, applyLineProfile, attributeToDid, createDoc, customBrushFor, deserializeDoc, didToAttribute, generateDid, getBrushOptions, getCustomBrushes, getDid, getLineProfile, getMirrorLines, getMirrorMatrices, getMirrorRadial, getPaintOptions, getPressure, getVectorTip, hasCommand, hasFlag, isCustomPreset, isEmptyDoc, isMirrorActive, kaleidoscope, labelled, loadSettings, makeCustomMark, mirrorItem, mirrorPoint, preloadCustomBrushes, presetFor, profileOnExport, profileOnImport, profileWidth, pruneDoc, readDoc, reflection, registerCommands, removeCustomBrush, runCommand, saveSettings, serializeDoc, setCurrentBrushOption, setCurrentMirrorEnabled, setCurrentMirrorLines, setCurrentMirrorRadial, setDid, setFlag, setHistoryLabel, setHistoryMode, setLineProfile, setPaintOption, subscribeCustomBrushes, subscribePaintOptions, takeHistoryLabel, updateCustomBrush, writeDoc};
+export {addRemoteBrush, applyBrushTexture, strokeToFill, takeRestoredOutlines, getTextureBrushes, getLineTextures, tipIcon, brushSource, ID_LENGTH, ID_PREFIX, LINE_STYLES, LineProfiles, applyLineStyle, lineDash, lineStyleOf, readLineStyle, setLineStyle, MARKER, MAX_IMAGES, VERSION, addCustomBrushFromFile, applyLineProfile, attributeToDid, createDoc, customBrushFor, deserializeDoc, didToAttribute, generateDid, getBrushOptions, getCustomBrushes, getDid, getLineProfile, getMirrorLines, getMirrorMatrices, getMirrorRadial, getPaintOptions, getPressure, getVectorTip, hasCommand, hasFlag, isCustomPreset, isEmptyDoc, isMirrorActive, kaleidoscope, labelled, loadSettings, makeCustomMark, mirrorItem, mirrorPoint, preloadCustomBrushes, presetFor, profileOnExport, profileOnImport, profileWidth, pruneDoc, readDoc, reflection, registerCommands, removeCustomBrush, runCommand, saveSettings, serializeDoc, setCurrentBrushOption, setCurrentMirrorEnabled, setCurrentMirrorLines, setCurrentMirrorRadial, setDid, setFlag, setHistoryLabel, setHistoryMode, setLineProfile, setPaintOption, subscribeCustomBrushes, subscribePaintOptions, takeHistoryLabel, updateCustomBrush, writeDoc};

@@ -11,7 +11,8 @@ import VM from 'scratch-vm';
 
 import Box from '../box/box.jsx';
 import Button from '../button/button.jsx';
-import {DimodToolbar, DimodLibraryWindow, DimodSeeInsideBar} from '../../lib/dimod-toolbar.jsx';
+import {DimodBranch, DimodToolbar, DimodLibraryWindow, DimodSeeInsideBar} from '../../lib/dimod-toolbar.jsx';
+import DimodNews from '../../lib/dimod-news.jsx';
 import { ComingSoonTooltip } from '../coming-soon/coming-soon.jsx';
 import Divider from '../divider/divider.jsx';
 import LanguageSelector from '../../containers/language-selector.jsx';
@@ -492,6 +493,7 @@ class MenuBar extends React.Component {
                                 />
                             </div>
                         ) : null}
+                        <DimodBranch />
                         {(this.props.canChangeLanguage) && (<div
                             data-menu-bar-item="language"
                             className={classNames(styles.menuBarItem, styles.hoverable, styles.languageMenu)}
@@ -974,6 +976,7 @@ class MenuBar extends React.Component {
                         {this.props.canRemix ? remixButton : []}
                     </div>
                     <DimodToolbar />
+                    <DimodNews />
                 </div>
 
                 <div className={styles.accountInfoGroup}>

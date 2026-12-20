@@ -1,6 +1,10 @@
 import optimizeSb3Json from "./minify/sb3";
 import { downloadProjectFromBuffer } from "@turbowarp/sbdl";
 
+const DIMOD_DEFAULT_URLS = {
+    dogeiscutObject: "https://extensions.penguinmod.com/extensions/DogeisCut/dogeiscutObject.js",
+};
+
 const unknownAnalysis = () => ({
     stageVariables: [],
     stageComments: [],
@@ -45,9 +49,11 @@ const analyzeScratch3 = (projectData) => {
     // TODO: usesMusic has possible false negatives
     const usesMusic =
         projectData.extensions && projectData.extensions.includes("music");
-    const extensions = projectData.extensionURLs
-        ? Object.values(projectData.extensionURLs)
-        : [];
+    const urls = Object.assign({}, projectData.extensionURLs);
+    for (const id of projectData.extensions || []) {
+        if (!urls[id] && DIMOD_DEFAULT_URLS[id]) urls[id] = DIMOD_DEFAULT_URLS[id];
+    }
+    const extensions = Object.values(urls);
     const builtInExts = projectData.extensions;
     const usesMsGothic = /ms[ _-]?p?gothic/i.test(JSON.stringify(projectData));
     return {

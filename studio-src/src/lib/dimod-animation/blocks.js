@@ -37,6 +37,7 @@ const toggleMenuShowsAll = () => {
     try { localStorage.setItem(ALL_KEY, menuShowsAll() ? '0' : '1'); } catch (e) {
     }
 };
+const swapChoice = () => (animationsOf(editingSprite()).flatMap(d => d.swaps || [])[0] || {name: ''}).name;
 const animationChoices = () => {
     if (!menuVM) return [];
     const own = editingSprite();
@@ -150,6 +151,7 @@ const defineAnimationBlocks = ScratchBlocks => {
     }));
     define(ANIM_OPCODES.pause, statement('%1 animation', [dropdown('STATE', [['pause', 'pause'], ['resume', 'resume']])]));
     define(ANIM_OPCODES.setSpeed, statement('set animation speed to %1', [input('SPEED')]));
+    define(ANIM_OPCODES.setSwap, statement('use part swap %1', [input('SWAP')]));
     define(ANIM_OPCODES.time, Object.assign(reporter('animation time'), {checkboxInFlyout: true}));
     define(ANIM_OPCODES.playing, Object.assign(bool('animation playing?'), {checkboxInFlyout: true}));
     define(ANIM_OPCODES.whenEvent, {
@@ -281,6 +283,7 @@ const animationCategoryXML = isStage => {
         <block type="${ANIM_OPCODES.stop}"/>
         <block type="${ANIM_OPCODES.pause}"/>
         <block type="${ANIM_OPCODES.setSpeed}">${numberInput('SPEED', 1)}</block>
+        <block type="${ANIM_OPCODES.setSwap}">${textInput('SWAP', swapChoice())}</block>
         <block id="${monitorId(ANIM_OPCODES.time)}" type="${ANIM_OPCODES.time}"/>
         <block id="${monitorId(ANIM_OPCODES.playing)}" type="${ANIM_OPCODES.playing}"/>
         <block type="${ANIM_OPCODES.whenEventIn}">${menuInput('EVENT', ANIM_OPCODES.eventMenu, '(any event)')}${anim}</block>

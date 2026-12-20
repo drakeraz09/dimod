@@ -80,6 +80,7 @@ import basicParticlesExtensionThumb from './penguinmod/extensions/basicParticles
 import tileMapsExtensionThumb from './penguinmod/extensions/tileMaps.svg';
 import dimodApiExtensionThumb from './penguinmod/extensions/dimodApi.svg';
 import dimodShadersExtensionThumb from './penguinmod/extensions/dimodShaders.svg';
+import dimodAchievementsExtensionThumb from './penguinmod/extensions/dimodAchievements.svg';
 import jwTargetsExtensionThumb from './penguinmod/extensions/jwTargets.svg';
 import jwNumExtensionThumb from './penguinmod/extensions/jwNum.svg';
 import jwColorExtensionThumb from './penguinmod/extensions/jwColor.svg';
@@ -922,6 +923,15 @@ const menuItems = [
         tags: ['penguinmod', 'graphics'],
         description: 'Put GLSL shaders on sprites and over the whole stage. Comes with presets and a shader manager.',
         extDeveloper: 'draker',
+        featured: true
+    },
+    {
+        name: 'Achievements',
+        extensionId: 'dimodAchievements',
+        iconURL: dimodAchievementsExtensionThumb,
+        tags: ['penguinmod', 'datamgmt'],
+        description: "Give players achievements and keep leaderboards!!! Set up on your thing's Edit page",
+        extDeveloper: 'candykiki',
         featured: true
     },
     {

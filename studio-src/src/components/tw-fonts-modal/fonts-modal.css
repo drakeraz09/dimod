@@ -220,3 +220,22 @@
 [theme="dark"] .manage-font-button img {
     filter: invert(100%);
 }
+
+.fetch-row {
+    display: flex;
+    gap: 0.5rem;
+}
+.fetch-button {
+    flex: none;
+    font: inherit;
+    font-weight: bold;
+    padding: 0 1rem;
+    border-radius: 0.25rem;
+    border: 1px solid $ui-black-transparent;
+    background-color: $motion-primary;
+    color: var(--dimod-on-accent, $ui-white);
+    cursor: pointer;
+}
+.fetch-button:disabled {
+    opacity: 0.5;
+}

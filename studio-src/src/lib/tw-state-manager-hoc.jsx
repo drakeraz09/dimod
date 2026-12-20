@@ -12,6 +12,7 @@ import {defaultProjectId, setProjectId} from '../reducers/project-state';
 import {setPlayer, setFullScreen} from '../reducers/mode';
 import {generateRandomUsername} from './tw-username';
 import {getDimodUsername} from './dimod-project';
+import {gameServerToken, onLatePlayToken} from './dimod-server';
 import {setSearchParams} from './tw-navigation-utils';
 import {defaultStageSize} from '../reducers/custom-stage-size';
 
@@ -318,6 +319,20 @@ const TWStateManager = function (WrappedComponent) {
                 this.doNotPersistUsername = dimodUsername;
                 this.props.onSetUsername(dimodUsername);
                 this.props.onSetUsernameLoggedIn(true);
+            } else if (urlParams.get('dimod_id') && this.props.isEmbedded) {
+                const signIn = t => {
+                    try {
+                        const name = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).username;
+                        if (!name) return;
+                        this.doNotPersistUsername = name;
+                        this.props.onSetUsername(name);
+                        this.props.onSetUsernameLoggedIn(true);
+                    } catch (e) {}
+                };
+                this.doNotPersistUsername = generateRandomUsername();
+                this.props.onSetUsername(this.doNotPersistUsername);
+                gameServerToken({mode: 'play', dimodId: urlParams.get('dimod_id')}).then(t => t && signIn(t));
+                onLatePlayToken(signIn);
             } else if (urlParams.has('username') && !this.props.usernameLoggedIn) {
                 const username = urlParams.get('username');
                 // Do not save username when loaded from URL

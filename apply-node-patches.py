@@ -57,9 +57,9 @@ sanitizeSvg.sanitizeSvgText = function (rawSvgText) {
         gl.blendEquation(mode === 'lighten' ? gl.MAX : mode === 'subtract' ? gl.FUNC_REVERSE_SUBTRACT : gl.FUNC_ADD);
         if (mode === 'multiply') gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
         else if (mode === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
-        else if (mode === 'exclusion') gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ONE_MINUS_SRC_COLOR);
+        else if (mode === 'exclusion' || mode === 'invert') gl.blendFuncSeparate(gl.ONE_MINUS_DST_COLOR, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         else if (mode === 'erase') gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-        else if (mode === 'add' || mode === 'lighten' || mode === 'subtract') gl.blendFunc(gl.ONE, gl.ONE);
+        else if (mode === 'add' || mode === 'additive' || mode === 'lighten' || mode === 'subtract') gl.blendFunc(gl.ONE, gl.ONE);
         else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
 
@@ -233,6 +233,9 @@ const vec2 kCenter = vec2(0.5, 0.5);
     }
 
     updateDrawableEffect (drawableID, effectName, value) {""")])
+        patch(nm + '/scratch-render/src/shaders/sprite.vert.glsl', [
+            ('dimodPos', "\tfloat x = a_position.x;\n\tfloat y = a_position.y;\n", "\tvec4 dimodPos = vec4(a_position, 0, 1);\n\tfloat x = dimodPos.x;\n\tfloat y = dimodPos.y;\n"),
+            ('vec4(x, y, 0.0, 1.0)', "gl_Position = u_projectionMatrix * u_modelMatrix * vec4(x,y, 0, 1);", "gl_Position = u_projectionMatrix * u_modelMatrix * vec4(x, y, 0.0, 1.0);")])
         patch(nm + '/scratch-vm/src/sprites/rendered-target.js', [('boil_smooth: 0', "            vertical_shear: 0\n", "            vertical_shear: 0,\n            boil: 0,\n            boil_speed: 0,\n            boil_smooth: 0\n")])
         patch(nm + '/scratch-vm/src/blocks/scratch3_looks.js', [('boil_smooth', """                Scratch3LooksBlocks.EFFECT_BRIGHTNESS_LIMIT.max);
             break;
@@ -246,5 +249,15 @@ const vec2 kCenter = vec2(0.5, 0.5);
             clampedValue = MathUtil.clamp(value, 0, 60);
             break;
 """)])
+        patch(nm + '/scratch-svg-renderer/src/transform-applier.js', [('inverseSquaredRadiusX', '    const newRadiusXOverDet = Math.sqrt(2) *\n        Math.sqrt(\n            (A + C - Math.sqrt((A * A) + (B * B) - (2 * A * C) + (C * C))) /\n            ((-B * B) + (4 * A * C))\n        );\n    const newRadiusYOverDet = 1 / Math.sqrt(A + C - (1 / newRadiusXOverDet / newRadiusXOverDet));\n    let temp = (A - (1 / newRadiusXOverDet / newRadiusXOverDet)) /\n        ((1 / newRadiusYOverDet / newRadiusYOverDet) - (1 / newRadiusXOverDet / newRadiusXOverDet));\n    if (temp < 0 && Math.abs(temp) < 1e-8) temp = 0; // Fix floating point issue\n    temp = Math.sqrt(temp);\n    if (Math.abs(1 - temp) < 1e-8) temp = 1; // Fix floating point issue\n    // Solve for which of the two possible thetas is correct\n    let newTheta = Math.asin(temp);\n    temp = (B / (\n        (1 / newRadiusXOverDet / newRadiusXOverDet) -\n        (1 / newRadiusYOverDet / newRadiusYOverDet)));', '    const newRadiusXOverDet = Math.sqrt(2) *\n        Math.sqrt(\n            (A + C - Math.sqrt(((A - C) * (A - C)) + (B * B))) /\n            ((-B * B) + (4 * A * C))\n        );\n    const newRadiusYOverDet = 1 / Math.sqrt(A + C - (1 / newRadiusXOverDet / newRadiusXOverDet));\n    const inverseSquaredRadiusX = 1 / newRadiusXOverDet / newRadiusXOverDet;\n    const inverseSquaredRadiusY = 1 / newRadiusYOverDet / newRadiusYOverDet;\n    if (Math.abs(inverseSquaredRadiusX - inverseSquaredRadiusY) <=\n        1e-6 * Math.max(inverseSquaredRadiusX, inverseSquaredRadiusY)) {\n        return {\n            radiusX: newRadiusXOverDet * det,\n            radiusY: newRadiusYOverDet * det,\n            rotation: 0\n        };\n    }\n    let temp = (A - inverseSquaredRadiusX) / (inverseSquaredRadiusY - inverseSquaredRadiusX);\n    if (temp < 0 && Math.abs(temp) < 1e-8) temp = 0; // Fix floating point issue\n    temp = Math.sqrt(temp);\n    if (Math.abs(1 - temp) < 1e-8) temp = 1; // Fix floating point issue\n    // Solve for which of the two possible thetas is correct\n    let newTheta = Math.asin(temp);\n    temp = (B / (inverseSquaredRadiusX - inverseSquaredRadiusY));')])
+        em = nm + '/scratch-vm/src/extension-support/extension-manager.js'
+        kylo = os.path.join(root, 'studio-src/node_modules/scratch-vm/src/extensions/jwKylomask')
+        if app == 'packager-src' and os.path.exists(em) and os.path.isdir(kylo):
+            os.system('cp -r --update=none %s %s' % (kylo, nm + '/scratch-vm/src/extensions/'))
+            patch(em, [('jwKylomask', '    jwTargets: () => require("../extensions/jwTargets"),\n',
+                '    jwTargets: () => require("../extensions/jwTargets"),\n    jwKylomask: () => require("../extensions/jwKylomask"),\n')])
+        if app == 'studio-src' and os.path.exists(em) and 'jwKylomask' not in open(em).read():
+            os.system('patch -s -p1 -N -d %s < %s' % (nm + '/scratch-vm', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node-patches/pm-vm-2026-12.diff')))
+            print('patched', nm + '/scratch-vm (PenguinMod VM 2026-10..12)')
         for sb in ('/scratch-blocks/dist/vertical.js', '/scratch-blocks/dist/web/vertical.js'):
             patch(nm + sb, [('BOIL_SMOOTH', r'[\"vertical shear\",\"VERTICAL_SHEAR\"]]', r'[\"vertical shear\",\"VERTICAL_SHEAR\"],[\"line boil\",\"BOIL\"],[\"line boil speed\",\"BOIL_SPEED\"],[\"line boil smoothness\",\"BOIL_SMOOTH\"]]', -1)])

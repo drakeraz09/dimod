@@ -22,6 +22,11 @@ const ARROW_PATH = 'M19.28,1.09C19.28.28,19,0,18.2,0c-1.67,0-3.34,0-5,0-.34,0-.8
     '0,3.34,0,5a1.23,1.23,0,0,0,.49,1,1.22,1.22,0,0,0,1-.31A14.38,14.38,0,0,0,2.84,5.26l.73.62a9.45,9.45,' +
     '0,0,0,7.34,2,9.45,9.45,0,0,0,4.82-2.05l.73-.62a14.38,14.38,0,0,0,1.29,1.51,1.22,1.22,' +
     '0,0,0,1,.31,1.23,1.23,0,0,0,.49-1C19.31,4.43,19.29,2.76,19.28,1.09Z';
+const viewTurn = () => {
+    const m = paper.view.matrix;
+    return Math.atan2(m.b, m.a) * 180 / Math.PI;
+};
+const LOCAL_DIRS = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1]];
 /** Modes of the bounding box tool, which can do many things depending on how it's used. */
 const SMALL_ART = 48;
 const SMALL_ART_PIVOT_RADIUS = 12;
@@ -164,6 +169,24 @@ class BoundingBoxTool {
         group.parent = getGuideLayer();
         return group;
     }
+    _restRotHandle () {
+        const segments = this.boundsRect.segments;
+        const center = this.boundsRect.bounds.center;
+        const up = new paper.Point({angle: -90 - viewTurn(), length: 1});
+        let best = null;
+        for (const index of [1, 3, 5, 7]) {
+            const point = segments[index].point;
+            const out = point.subtract(center);
+            const score = out.length ? out.normalize().dot(up) : -2;
+            if (!best || score > best.score) best = {point, angle: out.angle, score};
+        }
+        return best;
+    }
+    _placeRest () {
+        const rest = this._restRotHandle();
+        this._rotAt = null;
+        this._placeRotHandle(rest.point, 20, rest.angle);
+    }
     _placeRotHandle (point, distance, angle) {
         const old = this.boundsRotHandles[7];
         if (old) old.remove();
@@ -188,10 +211,7 @@ class BoundingBoxTool {
             Math.min(Math.max(p.y, bounds.top), bounds.bottom));
         const distance = edge.getDistance(p) * zoom;
         if (distance < Math.max(1, options.rotStart) || distance > options.rotReach) {
-            if (this._rotAt) {
-                this._rotAt = null;
-                this._placeRotHandle(this.boundsRect.segments[3].point, 20, turn - 90);
-            }
+            if (this._rotAt) this._placeRest();
             return;
         }
         const anchors = [bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight,
@@ -231,27 +251,15 @@ class BoundingBoxTool {
             } else if (mode === BoundingBoxModes.ROTATE) {
                 this.setCursor(Cursors.ROTATE);
             } else if (mode === BoundingBoxModes.SCALE) {
-                this.setSelectionBounds();
-                if (this._impreciseEqual(hitResult.item.position.x, this.boundsPath.position.x)) {
-                    this.setCursor(Cursors.RESIZE_NS);
-                } else if (this._impreciseEqual(hitResult.item.position.y, this.boundsPath.position.y)) {
-                    this.setCursor(Cursors.RESIZE_EW);
-                } else if (
-                    hitResult.item.position.equals(this.boundsPath.bounds.bottomLeft) ||
-                    hitResult.item.position.equals(this.boundsPath.bounds.topRight)
-                ) {
-                    this.setCursor(Cursors.RESIZE_NESW);
-                } else {
-                    this.setCursor(Cursors.RESIZE_NWSE);
-                }
+                const index = hitResult.item.data.index;
+                const [dx, dy] = LOCAL_DIRS[index] || [0, -1];
+                const angle = (Math.atan2(dy, dx) * 180 / Math.PI) + (this.localAngle || 0) + viewTurn();
+                const turn = Math.round((((angle % 180) + 180) % 180) / 45) % 4;
+                this.setCursor([Cursors.RESIZE_EW, Cursors.RESIZE_NWSE, Cursors.RESIZE_NS, Cursors.RESIZE_NESW][turn]);
             }
         } else {
             this.setCursor(Cursors.DEFAULT);
         }
-    }
-    _impreciseEqual (a, b) {
-        // This is the same math paper.js uses to check if two numbers are "equal".
-        return Math.abs(a - b) < 1e-8;
     }
     _determineMode (event, multiselect, hitOptions) {
         const hitResults = paper.project.hitTestAll(event.point, hitOptions);
@@ -287,7 +295,7 @@ class BoundingBoxTool {
                 mode = BoundingBoxModes.PIVOT;
             }
         }
-        if (!mode && this.boundsRect && !this.localAngle &&
+        if (!mode && this.boundsRect &&
                 (this.paintMode === Modes.SELECT || this.paintMode === Modes.BIT_SELECT)) {
             const p = event.point;
             const zoom = paper.view.zoom;
@@ -296,8 +304,7 @@ class BoundingBoxTool {
             if (!hitResult && inside && !multiselect && items.length) {
                 hitResult = {item: items[0], type: 'fill', point: p, insideBounds: true};
             } else if (!inside && (!hitResult || !hitResult.item.layer || !hitResult.item.layer.data.isPaintingLayer)) {
-                const b = this.boundsRect.bounds;
-                const near = [b.topLeft, b.topRight, b.bottomLeft, b.bottomRight]
+                const near = [0, 2, 4, 6].map(i => this.boundsRect.segments[i].point)
                     .some(c => c.getDistance(p) * zoom <= CORNER_ROTATE_REACH);
                 if (near) {
                     hitResult = {item: this.boundsRect, type: 'rotate-zone', point: p};
@@ -358,8 +365,10 @@ class BoundingBoxTool {
             return null;
         }
         const zoom = paper.view.zoom;
+        const turn = viewTurn();
+        const at = point.add(new paper.Point(16, 30).rotate(-turn).divide(zoom));
         const label = new paper.PointText({
-            point: point.add(new paper.Point(16, 30).divide(zoom)),
+            point: at,
             content: text,
             fillColor: 'white',
             fontFamily: 'Helvetica Neue, Helvetica, Arial, sans-serif',
@@ -372,6 +381,7 @@ class BoundingBoxTool {
             fillColor: getGuideColor()
         });
         const group = new paper.Group([pill, label]);
+        group.rotate(-turn, at);
         group.data = {isHelperItem: true, noSelect: true, noHover: true};
         group.parent = getGuideLayer();
         return group;
@@ -486,11 +496,6 @@ class BoundingBoxTool {
         for (let index = 0; index < this.boundsRect.segments.length; index++) {
             const segment = this.boundsRect.segments[index];
 
-            if (index === 3) {
-                this._rotAt = null;
-                this.boundsRotHandles[7] = this._buildRotHandle(segment.point, 20, (local ? local.a : 0) - 90);
-            }
-
             this.boundsScaleHandles[index] = boundsScaleHandle.clone();
             this.boundsScaleHandles[index].position = segment.point;
             for (const child of this.boundsScaleHandles[index].children) {
@@ -506,6 +511,7 @@ class BoundingBoxTool {
         }
         // Remove the template
         boundsScaleHandle.remove();
+        this._placeRest();
 
         this.pivotHandle = drawPivotHandle(items, LIVETEST || !(this.paintMode in BitmapModes));
     }

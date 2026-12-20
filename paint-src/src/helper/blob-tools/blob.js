@@ -8,6 +8,7 @@ import { getGuideLayer, setGuideItem } from '../../helper/layer';
 import { isCompoundPathChild } from '../compound-path';
 import {getMirrorMatrices, mirrorItem, getBrushOptions, isCustomPreset} from '../../dimod/core';
 import {DimodStrokeBrush, NIB_ANGLE} from '../tools/dimod-tools';
+import {texOf, isGrain} from '../../dimod/texture';
 
 /**
  * Shared code for the brush and eraser mode. Adds functions on the paper tool object
@@ -111,7 +112,7 @@ class Blobbiness {
             const dimod = getBrushOptions();
             if (!blob.options.isEraser && (
                 ['CALLIGRAPHY', 'MARKER', 'SPRAY'].indexOf(dimod.preset) !== -1 || isCustomPreset(dimod.preset) ||
-                dimod.pressure || dimod.taper > 0)) {
+                dimod.pressure || dimod.taper > 0 || isGrain(dimod.texture))) {
                 blob.brush = Blobbiness.DIMOD;
                 blob.dimodBrush.onDown(blob.options, dimod, event, blob.tool);
             } else if (blob.options.brushSize < Blobbiness.THRESHOLD) {
@@ -164,7 +165,7 @@ class Blobbiness {
             if (blob.options.isEraser) {
                 blob.mergeEraser(lastPath);
                 copies.forEach(copy => blob.mergeEraser(copy));
-            } else if (lastPath && lastPath.data && lastPath.data.dimodLine) {
+            } else if (lastPath && lastPath.data && (lastPath.data.dimodLine || texOf(lastPath))) {
             } else if (lastPath instanceof paper.CompoundPath && blob.brush === Blobbiness.DIMOD &&
                     (getBrushOptions().preset === 'SPRAY' || isCustomPreset(getBrushOptions().preset))) {
             } else {
@@ -481,7 +482,7 @@ class Blobbiness {
 
     colorMatch(existingPath, addedPath) {
         // Note: transparent fill colors do notdetect as touching
-        return existingPath.getFillColor().equals(addedPath.getFillColor()) &&
+        return !texOf(existingPath) && !texOf(addedPath) && existingPath.getFillColor().equals(addedPath.getFillColor()) &&
             (addedPath.getStrokeColor() === existingPath.getStrokeColor() || // both null
                 (addedPath.getStrokeColor() &&
                     addedPath.getStrokeColor().equals(existingPath.getStrokeColor()))) &&

@@ -107,7 +107,7 @@ const readGuestSetting = () => {
 };
 export const getFontName = () => {
     try {
-        const stored = localStorage.getItem(STORAGE_KEY) || readGuestSetting();
+        const stored = new URLSearchParams(location.search).get('font') || localStorage.getItem(STORAGE_KEY) || readGuestSetting();
         if (stored && FONTS.some(font => font.name === stored)) { return stored; }
     } catch (e) {
     }

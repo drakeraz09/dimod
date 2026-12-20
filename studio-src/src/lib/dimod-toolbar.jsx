@@ -349,6 +349,40 @@ const COLLAB_LABELS = {
     'rate-limited': 'Slowing down…',
     'room-full': "Room's full, waiting…"
 };
+class AchievementsToggle extends React.Component {
+    constructor (props) {
+        super(props);
+        this.update = () => this.forceUpdate();
+    }
+    componentDidMount () { window.addEventListener('dimod-achievements', this.update); }
+    componentWillUnmount () { window.removeEventListener('dimod-achievements', this.update); }
+    render () {
+        const a = window.dimodAchievements;
+        if (!a) return null;
+        const n = a.tested();
+        return (
+            <div className={styles.menuBarItem}>
+                <Button
+                    className={buttonClass()}
+                    title={a.real ? 'Unlocks and scores here count' : "Unlocks and scores here are pretend"}
+                    onClick={() => a.setReal(!a.real)}
+                >
+                    {a.real ? 'Achievements: real' : 'Achievements: test'}
+                </Button>
+                {!a.real && n ? (
+                    <Button
+                        className={buttonClass()}
+                        title={`Forget the ${n} test ${n === 1 ? 'achievement' : 'achievements'} and scores`}
+                        onClick={a.reset}
+                    >
+                        {'Reset'}
+                    </Button>
+                ) : null}
+            </div>
+        );
+    }
+}
+
 class DimodToolbar extends React.Component {
     constructor (props) {
         super(props);
@@ -1762,6 +1796,7 @@ class DimodToolbar extends React.Component {
                         </Button>
                     </div>
                     {this.renderSaveNameModal()}
+                    <AchievementsToggle />
                 </React.Fragment>
             );
         }
@@ -1785,6 +1820,7 @@ class DimodToolbar extends React.Component {
                         {publishLabel}
                     </Button>
                 </div>
+                <AchievementsToggle />
                 {this.renderSaveNameModal()}
                 {this.renderPlaytestModal()}
                 {this.renderCollabStatus()}
@@ -2410,4 +2446,22 @@ const DimodDetailsWindow = ({onRequestClose}) => (
     </Modal>
 );
 DimodDetailsWindow.propTypes = {onRequestClose: PropTypes.func.isRequired};
-export {DimodHistoryPreview, DimodLibraryWindow, DimodSavePill, DimodSeeInsideBar, dimodToolbar as DimodToolbar};
+const DimodBranch = () => {
+    if (location.hostname !== 'dimod.org') return null;
+    const testing = location.pathname.startsWith('/studio-testing/');
+    const flip = () => {
+        try { localStorage.setItem('dimod_branch', testing ? 'main' : 'testing'); } catch (e) {}
+        location.href = location.pathname.replace(/^\/studio(-testing)?\//, testing ? '/studio/' : '/studio-testing/') + location.search + location.hash;
+    };
+    return (
+        <div className={styles.menuBarItem}>
+            <button
+                type="button"
+                onClick={flip}
+                title={testing ? 'Switch to Main' : 'Switch to Testing (newer stuff, more bugs)'}
+                style={{background: testing ? '#2f7cf6' : '#6c5ce7', color: '#fff', border: 0, boxShadow: 'inset 0 0 0 1.5px rgba(255,255,255,.8)', borderRadius: '999px', padding: '.2rem .6rem', font: 'inherit', fontSize: '.75rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'}}
+            >{testing ? 'Testing' : 'Main'}</button>
+        </div>
+    );
+};
+export {DimodBranch, DimodHistoryPreview, DimodLibraryWindow, DimodSavePill, DimodSeeInsideBar, dimodToolbar as DimodToolbar};

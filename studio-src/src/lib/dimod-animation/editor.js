@@ -2083,7 +2083,7 @@ class EditorState {
     const out = Math.round(sec / step) * step;
     return Math.round(out * 1e6) / 1e6;
   }
-  bindings() { return bindingsFor(this.runtime, this.compiled, this.target, this.sprite); }
+  bindings() { return bindingsFor(this.runtime, this.compiled, this.target, this.sprite, this.view.swap || ""); }
   dataAt(sec) {
     const c = this.compiled;
     const base = this.ext.store.stateFor(this.doc.id).data;
@@ -2336,7 +2336,7 @@ class Viewport {
     if (!doc || v.ghostOpacity <= 0) return null;
     const rec = this.ed.ext.recordOf(st.sprite, doc);
     const compiled = rec.compiled;
-    const bindings = bindingsFor(st.runtime, compiled, st.target, st.sprite);
+    const bindings = bindingsFor(st.runtime, compiled, st.target, st.sprite, st.view.swap || "");
     let t = st.sec + v.ghostShift / st.doc.fps;
     const dur = doc.infinite ? Infinity : doc.duration;
     if (t < 0 || t > dur) t = Number.isFinite(dur) ? ((t % dur) + dur) % dur : Math.max(0, t);

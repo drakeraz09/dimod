@@ -29,9 +29,11 @@ import {
     drawTarget,
     newDrawingFrame,
     renderThumbnail,
-    uiToast
+    uiToast,
+    uiPromptDialog
 } from '../../lib/dimod-animation/editor';
 import {animationsOf} from '../../lib/dimod-animation/runtime';
+import {bumpBindingEpoch} from '../../lib/dimod-animation/core';
 import {projectFonts, addFontFiles, SHAPES, PARTS_MIME} from '../../lib/dimod-animation/objects';
 import {PRESETS as SHADER_PRESETS, shadersOf, shaderCode, uniformNames} from '../../lib/dimod-shaders';
 import {openShaderManager} from '../../lib/dimod-shader-ui';
@@ -1615,6 +1617,78 @@ class Inspector extends React.Component {
             </Section>
         );
     }
+    animSwaps () {
+        const st = this.st;
+        const ed = this.props.ed;
+        const d = st.doc;
+        const sets = d.swaps || [];
+        const cur = sets.find(s => s.name === st.view.swap);
+        const costumes = ((st.sprite && st.sprite.costumes) || []).map(c => c.name);
+        const used = [...new Set(d.groups.filter(g => !g.kind && !Array.isArray(g.vectors) && (!g.spriteName || g.spriteName === '__this__'))
+            .flatMap(g => ((g.tracks.costume && g.tracks.costume.keyframes) || []).map(k => (k.value && typeof k.value === 'object' ? k.value.name : k.value)))
+            .filter(n => typeof n === 'string' && costumes.includes(n)))];
+        const preview = name => { st.view.swap = name; bumpBindingEpoch(); ed.invalidate('view'); this.forceUpdate(); };
+        const change = (label, fn) => { st.mutate(label, fn); bumpBindingEpoch(); };
+        const add = () => uiPromptDialog('New part swap', 'Name (the block uses it)', `swap ${sets.length + 1}`, {okLabel: 'Add'}).then(name => {
+            name = (name || '').trim();
+            if (!name || sets.some(s => s.name === name)) return;
+            change('Add part swap', () => { d.swaps = sets.concat({name, map: {}}); });
+            preview(name);
+        });
+        return (
+            <Section badge={sets.length ? String(sets.length) : null} title="Part swaps">
+                {sets.map(s => (
+                    <Row$1 key={s.name}>
+                        <TextField
+                            className={styles.grow}
+                            title="Swap name"
+                            value={s.name}
+                            onCommit={name => {
+                                name = name.trim();
+                                if (!name || sets.some(x => x.name === name)) return;
+                                change('Rename part swap', () => { s.name = name; });
+                                if (st.view.swap === s.name || cur === s) preview(name);
+                            }}
+                        />
+                        <ToolButton
+                            icon="eye"
+                            on={cur === s}
+                            title="Preview this swap"
+                            onClick={this.h(`swap:see:${s.name}`, () => preview(cur === s ? '' : s.name))}
+                        />
+                        <ToolButton
+                            icon="trash"
+                            title="Delete this swap"
+                            onClick={this.h(`swap:del:${s.name}`, () => {
+                                change('Delete part swap', () => { d.swaps = sets.filter(x => x !== s); });
+                                if (cur === s) preview('');
+                            })}
+                        />
+                    </Row$1>
+                ))}
+                {cur ? (used.length ? used : costumes).map(from => (
+                    <Row$1 key={from} label={from}>
+                        <Dropdown
+                            className={styles.grow}
+                            options={[{value: '', label: '(same)'}].concat(costumes.filter(n => n !== from).map(n => ({value: n, label: n})))}
+                            title={`Show instead of ${from}`}
+                            value={cur.map[from] || ''}
+                            onChange={this.h(`swap:map:${from}`, v => change('Part swap', () => {
+                                if (v) cur.map[from] = v;
+                                else delete cur.map[from];
+                            }))}
+                        />
+                    </Row$1>
+                )) : null}
+                <Row$1>
+                    <ToolButton icon="plus" title="Same animation, different costumes" onClick={this.h('swap:add', add)}>
+                        {'New swap'}
+                    </ToolButton>
+                </Row$1>
+                {cur ? <Hint>{'Switch in code with "use part swap". Works on every animation of this sprite'}</Hint> : null}
+            </Section>
+        );
+    }
     animSections () {
         const st = this.st;
         const ed = this.props.ed;
@@ -1623,6 +1697,7 @@ class Inspector extends React.Component {
             <React.Fragment>
                 {this.animSettings()}
                 {this.animMusic()}
+                {this.animSwaps()}
                 <Section badge={d.dataTracks.length ? String(d.dataTracks.length) : null} title="Data">
                     {d.dataTracks.map(dt => (
                         <Row$1 key={dt.name}>

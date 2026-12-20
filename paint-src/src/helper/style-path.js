@@ -6,7 +6,7 @@ import GradientTypes from '../lib/gradient-types';
 import {DEFAULT_COLOR} from '../reducers/fill-style';
 import {isCompoundPathChild} from '../helper/compound-path';
 import log from '../log/log';
-import {applyLineStyle, getBrushOptions, lineDash} from '../dimod/core';
+import {applyBrushTexture, applyLineStyle, getBrushOptions, lineDash} from '../dimod/core';
 
 const MIXED = 'scratch-paint/style-path/mixed';
 
@@ -646,6 +646,7 @@ const styleShape = function (path, options) {
 
     if (options.hasOwnProperty('strokeWidth')) path.strokeWidth = options.strokeWidth;
     applyLineStyle(path, getBrushOptions().lineStyle);
+    applyBrushTexture(path);
 };
 
 export {

@@ -6,6 +6,7 @@ import bindAll from 'lodash.bindall';
 import SecurityManagerModal from '../components/tw-security-manager-modal/security-manager-modal.jsx';
 import SecurityModals from '../lib/tw-security-manager-constants';
 import { isDefinitelyExecutable } from '../lib/pm-security-manager-download-util.js';
+import { getDimodCustomLibrary } from '../lib/dimod-project';
 
 /**
  * Set of extension URLs that the user has manually trusted to load unsandboxed.
@@ -325,6 +326,11 @@ class TWSecurityManagerComponent extends React.Component {
     async canLoadExtensionFromProject(url) {
         if (isTrustedExtension(url)) {
             log.info(`Loading extension ${url} automatically`);
+            return true;
+        }
+        if (/^https:\/\/(content\.67jukes\.org|lol\.dimod\.org)\/library-assets\//.test(url) &&
+            (await getDimodCustomLibrary('extension')).some(e => e.extensionURL === url || e.extensionURL.replace('content.67jukes.org', 'lol.dimod.org') === url)) {
+            manuallyTrustExtension(url);
             return true;
         }
         const { showModal, releaseLock } = await this.acquireModalLock();

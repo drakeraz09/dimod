@@ -4030,6 +4030,11 @@ const worldProxy = api => withValues(api, {
     set: (name, value) => { api._owner.assertAlive(); api._owner.runtimeHost.setWorldValue(name, value); },
     label: () => 'world'
 });
+const achievementsExt = owner => () => {
+    const host = owner.runtimeHost;
+    if (!host.runtime.ext_dimodAchievements) host.vm.extensionManager.loadExtensionIdSync('dimodAchievements');
+    return host.runtime.ext_dimodAchievements;
+};
 const scenesOf = owner => {
     const host = owner.runtimeHost.runtime.dimodScenes;
     if (!host) throw new Error('Scenes are not available here');
@@ -4250,6 +4255,52 @@ class WorldApi {
             clear: () => { owner.assertAlive(); runtime.ext_pen.clear(); },
             of: targetApi => new PenApi(owner, targetApi._target)
         };
+    }
+    get achievements () {
+        if (!this._achievements) {
+            const owner = this._owner, ext = achievementsExt(owner);
+            const shape = a => ({id: a.key, name: a.name, description: a.description || '', icon: a.icon || null, secret: !!a.secret, got: ext().got.includes(a.key)});
+            this._achievements = {
+                give: id => { owner.assertAlive(); return ext().give({KEY: id}); },
+                take: id => { owner.assertAlive(); return ext().clear({KEY: id}); },
+                takeAll: () => { owner.assertAlive(); return ext().reset(); },
+                has: id => ext().has({KEY: id}),
+                get list () { const e = ext(); return e.info ? e.info.achievements.map(shape) : []; },
+                get ready () { return ext().loading; },
+                get popups () { return ext().popups; },
+                set popups (on) { ext().popups = !!on; },
+                get popup () { const l = ext().look; return {background: l.bg, text: l.fg, where: l.where, rounding: l.round, seconds: l.secs, css: l.css}; },
+                set popup (o) {
+                    const l = ext().look, v = o || {};
+                    if (v.background !== undefined) l.bg = String(v.background);
+                    if (v.text !== undefined) l.fg = String(v.text);
+                    if (['top right', 'top left', 'bottom right', 'bottom left', 'top', 'bottom'].includes(v.where)) l.where = v.where;
+                    if (v.rounding !== undefined) l.round = Math.max(0, Number(v.rounding) || 0);
+                    if (v.seconds !== undefined) l.secs = Math.max(0.5, Math.min(60, Number(v.seconds) || 4));
+                    if (v.css !== undefined) l.css = String(v.css).replace(/[<>]/g, '');
+                }
+            };
+        }
+        return this._achievements;
+    }
+    get leaderboards () {
+        if (!this._leaderboards) {
+            const owner = this._owner, ext = achievementsExt(owner);
+            const board = id => ext().board(id) || null;
+            this._leaderboards = {
+                submit: (id, score) => { owner.assertAlive(); return ext().submit({BOARD: id, SCORE: score}); },
+                remove: id => { owner.assertAlive(); return ext().unscore({BOARD: id}); },
+                best: id => { const v = ext().best({BOARD: id}); return v === '' ? null : v; },
+                rank: async id => { const v = await ext().rank({BOARD: id}); return v === '' ? null : v; },
+                top: async (id, n = 10) => {
+                    await ext().loading;
+                    const b = board(id), d = b && await ext().fetchTop(b);
+                    return d ? d.rows.slice(0, Math.max(0, Math.min(50, n))).map(r => ({rank: r.rank, name: r.who.name, score: r.score})) : [];
+                },
+                get list () { const e = ext(); return e.info ? e.info.boards.map(b => ({id: b.key, name: b.name, lowerWins: !!b.lowerWins, format: b.format})) : []; }
+            };
+        }
+        return this._leaderboards;
     }
     useExtension (id) {
         const manager = this._owner.runtimeHost.vm.extensionManager;
@@ -5100,7 +5151,7 @@ const measureLineOffset = () => {
 };
 const RESERVED_WORLD_EVENTS = [
     'flag', 'preflag', 'stop', 'tick', 'key', 'keyup', 'mousedown', 'mouseup', 'broadcast', 'backdrop',
-    'change', 'cloud', 'resize', 'animation', 'animationend', 'scene',
+    'change', 'cloud', 'resize', 'animation', 'animationend', 'scene', 'achievement',
     'server:data', 'server:connect', 'server:disconnect', 'server:relay',
     'server:join', 'server:leave'
 ];
@@ -5109,7 +5160,7 @@ const TARGET_EVENTS = [
     'iris:type', 'iris:done', 'iris:charanimationdone'
 ];
 const FILTERED_EVENTS = [
-    'key', 'keyup', 'broadcast', 'backdrop', 'touch', 'untouch', 'change', 'cloud', 'animation', 'scene', 'server:relay'
+    'key', 'keyup', 'broadcast', 'backdrop', 'touch', 'untouch', 'change', 'cloud', 'animation', 'scene', 'achievement', 'server:relay'
 ];
 const CASE_SENSITIVE_EVENTS = ['change', 'cloud', 'server:relay'];
 const normalizeFilter = (event, value) => (typeof value === 'string' && !CASE_SENSITIVE_EVENTS.includes(event) ?
@@ -6246,7 +6297,8 @@ class BlockspaceRuntime {
         }
     }
     emitCustom (event, args) {
-        if (RESERVED_WORLD_EVENTS.includes(event)) {
+        // older games emit their own "scene"/"achievement" from before those were built in
+        if (RESERVED_WORLD_EVENTS.includes(event) && event !== 'scene' && event !== 'achievement') {
             throw new TypeError(`"${event}" is a built-in event and can't be emitted, pick another name`);
         }
         this.dispatchWorld(String(event), null, args);
@@ -6525,6 +6577,7 @@ const installBlockspaceRuntime = vm => {
         host.dispatchTarget(target, 'animation', name, owner => [name, animationFor(owner, record), time]);
         host.dispatchWorld('animation', name, owner => [name, owner.wrap(target), animationFor(owner, record), time]);
     });
+    runtime.on('DIMOD_ACHIEVEMENT', a => host.dispatchWorld('achievement', a.id, [a]));
     runtime.on('DIMOD_SCENE_ENTERED', scene => {
         host.dispatchWorld('scene', scene.name, owner => [sceneApiFor(owner, scene)]);
     });

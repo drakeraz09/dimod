@@ -31,6 +31,7 @@ import {updateViewBounds} from '../reducers/view-bounds';
 import {saveZoomLevel, setZoomLevelId} from '../reducers/zoom-levels';
 import {setImportingImage} from '../lib/tw-is-importing-image';
 import {adoptDocFromSvg, importOptions, restoreItemsFromDoc} from '../dimod/items';
+import {takeRestoredOutlines} from '../dimod/core';
 import {resetDimod} from '../dimod/store';
 import {resetCollab, setCollabDocHost} from '../dimod/collab';
 import {syncPalettes, syncSwatchLock, syncSwatches, syncSymbols} from '../reducers/dimod';
@@ -278,6 +279,7 @@ class PaperCanvas extends React.Component {
             }
         }
 
+        takeRestoredOutlines();
         paper.project.importSVG(svg, Object.assign({
             expandShapes: true,
             insert: false,
@@ -370,6 +372,7 @@ class PaperCanvas extends React.Component {
         this.props.syncDimodStores();
 
         performSnapshot(this.props.undoSnapshot, Formats.VECTOR_SKIP_CONVERT);
+        if (takeRestoredOutlines()) this.props.onUpdateImage();
         this.maybeZoomToFit();
     }
     onViewResize () {
@@ -417,6 +420,7 @@ class PaperCanvas extends React.Component {
 
 PaperCanvas.propTypes = {
     canvasRef: PropTypes.func,
+    onUpdateImage: PropTypes.func,
     changeFormat: PropTypes.func.isRequired,
     clearHoveredItem: PropTypes.func.isRequired,
     clearPasteOffset: PropTypes.func.isRequired,

@@ -26,7 +26,7 @@ const allowedStyle = id => (id === 'classic' || studioStyle(id) ? id : null);
 const initialChoice = () => {
     const legacy = LEGACY_THEMES[read(THEME_KEY)];
     const base = read(THEME_KEY) === 'light' || read(THEME_KEY) === 'dark' ? read(THEME_KEY) : null;
-    let colour = allowedColour(read(COLOUR_KEY)) || (legacy && allowedColour(legacy[0])) || base;
+    let colour = allowedColour(new URLSearchParams(location.search).get('colour')) || allowedColour(read(COLOUR_KEY)) || (legacy && allowedColour(legacy[0])) || base;
     if (!colour && legacy) colour = studioColour(legacy[0]).dark ? 'dark' : 'light';
     if (colour && !allowedColour(colour)) colour = studioColour(colour).dark ? 'dark' : 'light';
     if (!colour) colour = darkMediaQuery.matches ? 'dark' : 'light';

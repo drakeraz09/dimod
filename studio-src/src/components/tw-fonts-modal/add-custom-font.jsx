@@ -52,7 +52,8 @@ class AddCustomFont extends React.Component {
             'handleChangeFile',
             'handleChangeName',
             'handleChangeFallback',
-            'handleFinish'
+            'handleFinish',
+            'handleFetch'
         ]);
         this.state = {
             file: null,
@@ -60,7 +61,8 @@ class AddCustomFont extends React.Component {
             name: '',
             format: '',
             fallback: FontFallback.DEFAULT,
-            loading: false
+            loading: false,
+            link: ''
         };
     }
 
@@ -85,6 +87,46 @@ class AddCustomFont extends React.Component {
                 url: null
             });
         }
+    }
+
+    handleFetch (e) {
+        e.preventDefault();
+        const q = this.state.link.trim();
+        if (!q || this.state.loading) return;
+        const g = /fonts\.google\.com\/(?:specimen|share\?selection\.family=)\/?([^/?#&:]+)/.exec(q);
+        const family = g ? decodeURIComponent(g[1]).replace(/\+/g, ' ') : (/^https?:\/\//.test(q) ? null : q);
+        const get = url => fetch(url).then(r => {
+            if (!r.ok) throw new Error(family ? `Google Fonts doesn't have "${family}"` : `That link gave a ${r.status}`);
+            return r;
+        });
+        this.setState({loading: true});
+        (family ?
+            get(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, '+')}`)
+                .then(r => r.text())
+                .then(css => {
+                    const m = /\/\* latin \*\/\s*@font-face\s*{[^}]*?url\(([^)]+)\)/.exec(css) || /url\(([^)]+)\)/.exec(css);
+                    if (!m) throw new Error(`Google Fonts doesn't have "${family}"`);
+                    return get(m[1]);
+                }) :
+            get(q).catch(err => {
+                throw err instanceof TypeError ? new Error("Couldn't download that, the site doesn't let other sites grab its files") : err;
+            })
+        )
+            .then(r => r.blob())
+            .then(file => {
+                URL.revokeObjectURL(this.state.url);
+                const name = family || formatFontName(decodeURIComponent(new URL(q).pathname.split('/').pop()) || 'Font');
+                this.setState({
+                    file,
+                    name,
+                    format: family ? 'woff2' : getDataFormat(new URL(q).pathname),
+                    url: URL.createObjectURL(file),
+                    loading: false
+                });
+            }, err => {
+                askAlert(`${err.message || err}`);
+                this.setState({loading: false});
+            });
     }
 
     handleChangeName (name) {
@@ -144,6 +186,26 @@ class AddCustomFont extends React.Component {
                     accept={FONT_FORMATS.map(ext => `.${ext}`).join(',')}
                     readOnly={this.state.loading}
                 />
+
+                <p>Or a Google Fonts name, or a link to a font file:</p>
+                <form
+                    className={styles.fetchRow}
+                    onSubmit={this.handleFetch}
+                >
+                    <input
+                        type="text"
+                        className={styles.fontInput}
+                        placeholder="Press Start 2P"
+                        value={this.state.link}
+                        onChange={e => this.setState({link: e.target.value})}
+                        readOnly={this.state.loading}
+                    />
+                    <button
+                        type="submit"
+                        className={styles.fetchButton}
+                        disabled={!this.state.link.trim() || this.state.loading}
+                    >{this.state.loading ? 'Getting...' : 'Get'}</button>
+                </form>
 
                 {this.state.file && (
                     <React.Fragment>

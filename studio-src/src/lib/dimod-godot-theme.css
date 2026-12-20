@@ -27,6 +27,10 @@ body[editor-theme="godot"] *::after {
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
 }
+body[editor-theme="godot"] svg,
+body[editor-theme="godot"] svg * {
+    transition: none !important;
+}
 body[editor-theme="godot"] *:not([class*="spinner"]):not([class*="loader"]):not([class*="loading"]):not([class*="progress"]):not([class*="theme-picker_"]):not([class*="action-menu_"]),
 body[editor-theme="godot"] *:not([class*="spinner"]):not([class*="loader"]):not([class*="loading"]):not([class*="progress"]):not([class*="theme-picker_"]):not([class*="action-menu_"])::before,
 body[editor-theme="godot"] *:not([class*="spinner"]):not([class*="loader"]):not([class*="loading"]):not([class*="progress"]):not([class*="theme-picker_"]):not([class*="action-menu_"])::after {

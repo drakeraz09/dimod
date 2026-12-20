@@ -16,7 +16,7 @@ import {clearSelectedItems} from '../reducers/selected-items';
 import {snapDeltaToAngle} from '../helper/math';
 
 import LineModeComponent from '../components/line-mode/line-mode.jsx';
-import {applyLineProfile, getBrushOptions} from '../dimod/core';
+import {applyBrushTexture, applyLineProfile, getBrushOptions} from '../dimod/core';
 
 class LineMode extends React.Component {
     static get SNAP_TOLERANCE () {
@@ -253,6 +253,7 @@ class LineMode extends React.Component {
 
         if (this.path) {
             applyLineProfile(this.path, getBrushOptions().lineProfile);
+            applyBrushTexture(this.path);
             this.props.onUpdateImage();
             this.path = null;
         }

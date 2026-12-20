@@ -2,6 +2,7 @@ import messages from './tag-messages.js';
 export default [
     { tag: 'penguinmod', intlLabel: messages.penguinmod },
     { tag: 'turbowarp', intlLabel: messages.turbowarp },
+    { tag: 'dimodlib', intlLabel: messages.dimodlib },
     { tag: 'scratch', intlLabel: messages.scratch },
     { tag: 'divider2', intlLabel: messages.scratch, type: 'divider' },
     { tag: 'graphics', intlLabel: messages.graphics },

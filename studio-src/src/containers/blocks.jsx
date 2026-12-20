@@ -1,4 +1,5 @@
 import {getCustomPromptHost, isUserTyping} from '../lib/dimod-ui';
+import {installToolboxExtensions, unpinToolbox} from '../lib/dimod-toolbox-extensions';
 import bindAll from 'lodash.bindall';
 import debounce from 'lodash.debounce';
 import defaultsDeep from 'lodash.defaultsdeep';
@@ -280,6 +281,7 @@ class Blocks extends React.Component {
             return this.props.vm.editingTarget ? this.props.vm.editingTarget.id : null;
         };
         this.workspaceCache = new WorkspaceCache(this.ScratchBlocks, props.vm);
+        installToolboxExtensions(props.vm);
         this._loaded = null;
         this._workspaceDirty = false;
         this._renderHash = null;
@@ -295,6 +297,7 @@ class Blocks extends React.Component {
                 callback: ext => {
                     const url = props.vm.extensionManager.extensionUrlFromId(ext);
                     props.vm.extensionManager.removeExtension(ext);
+                    if (url) unpinToolbox(url);
                     if (window.dimodCollab) {
                         window.dimodCollab.sendExtensionRemove({extensionIds: [ext], urls: url ? [url] : []});
                     }
@@ -1826,6 +1829,7 @@ class Blocks extends React.Component {
         fetch(dragInfo.payload.bodyUrl)
             .then(response => response.json())
             .then(blocks => shareBlocksToTargetWithSync(this.props.vm, blocks, this.props.vm.editingTarget.id))
+            .catch(e => log.warn('backpack drop failed', e))
             .then(() => {
                 this.props.vm.refreshWorkspace();
                 this.updateToolbox(); // To show new variables/custom blocks

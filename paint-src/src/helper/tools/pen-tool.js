@@ -2,7 +2,7 @@ import paper from '@turbowarp/paper';
 import {styleShape} from '../style-path';
 import {endPointHit, touching} from '../snapping';
 import {drawHitPoint, removeHitPoint} from '../guides';
-import {applyLineProfile, getBrushOptions} from '../../dimod/core';
+import {applyBrushTexture, applyLineProfile, getBrushOptions} from '../../dimod/core';
 
 /**
  * Tool to handle freehand drawing of lines.
@@ -182,6 +182,7 @@ class PenTool extends paper.Tool {
         
         if (this.path) {
             applyLineProfile(this.path, getBrushOptions().lineProfile);
+            applyBrushTexture(this.path);
             this.onUpdateSvg();
             this.path = null;
         }

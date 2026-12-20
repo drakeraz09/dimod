@@ -1,6 +1,6 @@
 import compatBlocks from 'scratch-vm/src/compiler/compat-blocks';
 import {DimodGameClient, getDimodGameContext, installPseudoServer} from './dimod-server';
-import {onCloudStateChange, isCloudProject, getSeeInsideId} from './dimod-project';
+import {onCloudStateChange, isCloudProject, getSeeInsideId, getDimodProjectId} from './dimod-project';
 const OPCODES = {
     whenReceive: 'event_dimod_whenireceive',
     receivedData: 'event_dimod_receiveddata',
@@ -142,51 +142,47 @@ const defineClientBlocks = ScratchBlocks => {
     define(OPCODES.whenDisconnected, {message0: 'when disconnected from the server', extensions: ['shape_hat']});
     define(OPCODES.disconnect, {
         message0: 'disconnect from the server',
-        tooltip: 'Close the connection. It stays closed until "reconnect to the server" or the project restarts',
+        tooltip: 'Stays closed until "reconnect to the server" or a restart',
         extensions: ['shape_statement']
     });
     define(OPCODES.reconnect, {
         message0: 'reconnect to the server',
-        tooltip: 'Open a fresh connection to the server',
         extensions: ['shape_statement']
     });
     define(OPCODES.joinRoom, {
         message0: 'join room %1',
         args0: [{type: 'input_value', name: 'ROOM'}],
-        tooltip: 'Rooms split the players of this game up. Each one has its own players, ' +
-            'data and cloud variables, and you stay in it until you join another one. ' +
-            'A room is forgotten a little after the last player leaves.',
+        tooltip: 'Each room has its own players and cloud variables. Empty rooms get forgotten after a bit',
         extensions: ['shape_statement']
     });
     define(OPCODES.currentRoom, {
         message0: 'current room',
         checkboxInFlyout: true,
-        tooltip: 'The room you are in... "default" unless the project joined another one',
+        tooltip: '"default" unless you joined another one',
         extensions: ['output_string']
     });
     define(OPCODES.myUsername, {
         message0: 'my username',
         checkboxInFlyout: true,
-        tooltip: 'Your name on the server: your Dimod username, or "player" and a number for guests',
+        tooltip: 'Guests get "player" and a number',
         extensions: ['output_string']
     });
     define(OPCODES.myPlayerId, {
         message0: 'my player id',
         checkboxInFlyout: true,
-        tooltip: 'Your id on the server for this connection',
         extensions: ['output_string']
     });
     define(OPCODES.isGuest, {
         message0: "I'm a guest?",
         checkboxInFlyout: true,
-        tooltip: 'True when you are playing without a Dimod account... your username and player id change every time',
+        tooltip: 'No Dimod account, so the name and id change every time',
         extensions: ['output_boolean']
     });
     define(OPCODES.connected, {message0: 'connected to the server?', checkboxInFlyout: true, extensions: ['output_boolean']});
     define(OPCODES.isPretend, {
         message0: 'on the pretend server?',
         checkboxInFlyout: true,
-        tooltip: 'True in the editor until this is a cloud project: the server is pretend, it runs in this tab, and you are the only player',
+        tooltip: 'In the editor before this is a cloud project. The server runs in this tab and you are the only player',
         extensions: ['output_boolean']
     });
     define(OPCODES.players, {message0: 'players online', checkboxInFlyout: true, extensions: ['output_number']});
@@ -195,11 +191,11 @@ const text$1 = (name, value) => `<value name="${name}"><shadow type="text"><fiel
 const pretendHeaderXML = () => {
     if (isCloudProject()) return '';
     if (getSeeInsideId()) return `
-        <label text="Runs on a pretend server in this tab"/>
+        <label text="Pretend server"/>
         <sep gap="24"/>`;
     return `
         <button text="Make this a cloud project" callbackKey="DIMOD_ENABLE_CLOUD"/>
-        <label text="Until then, these run on a pretend server in this tab"/>
+        <label text="Pretend server for now"/>
         <sep gap="24"/>`;
 };
 const clientCategoryXML = () => `
@@ -211,7 +207,7 @@ const clientCategoryXML = () => `
         <block type="${OPCODES.ask}">${text$1('DATA', 'what\'s my score?')}</block>
         <block id="${OPCODES.ping}" type="${OPCODES.ping}"/>
         <sep gap="36"/>
-        <label text="Rooms split this game's players up"/>
+        <label text="Rooms"/>
         <block type="${OPCODES.joinRoom}">${text$1('ROOM', 'default')}</block>
         <block id="${OPCODES.currentRoom}" type="${OPCODES.currentRoom}"/>
         <sep gap="36"/>
@@ -271,21 +267,24 @@ const BLOCKS = [
     ['dimodserver_playernamed', 'players', {message0: 'player named %1', args0: [input('NAME')], extensions: ['output_string']}],
     ['dimodserver_username', 'players', {message0: 'username of %1', args0: [input('PLAYER')], extensions: ['output_string']}],
     ['dimodserver_loggedin', 'players', {message0: '%1 is logged in?', args0: [input('PLAYER')], extensions: ['output_boolean']}],
-    ['dimodserver_isguest', 'players', {message0: '%1 is a guest?', args0: [input('PLAYER')], tooltip: 'They have no Dimod account, so their username and id last only for this connection', extensions: ['output_boolean']}],
+    ['dimodserver_isguest', 'players', {message0: '%1 is a guest?', args0: [input('PLAYER')], tooltip: 'No Dimod account, so the name and id only last this connection', extensions: ['output_boolean']}],
     ['dimodserver_playerid', 'players', {message0: 'id of %1', args0: [input('PLAYER')], extensions: ['output_string']}],
     ['dimodserver_isonline', 'players', {message0: '%1 is online?', args0: [input('PLAYER')], extensions: ['output_boolean']}],
     ['dimodserver_sameplayer', 'players', {message0: '%1 is the same player as %2?', args0: [input('PLAYER1'), input('PLAYER2')], tooltip: 'Compares players or usernames', extensions: ['output_boolean']}],
     ['dimodserver_host', 'players', {message0: 'host player', tooltip: 'The player who has been connected the longest', extensions: ['output_string']}],
     ['dimodserver_playernumber', 'players', {message0: 'player number %1', args0: [input('INDEX')], tooltip: 'Players in the order they joined, starting at 1', extensions: ['output_string']}],
     ['dimodserver_randomplayer', 'players', {message0: 'random player', extensions: ['output_string']}],
-    ['dimodserver_room', 'players', {message0: 'this room', tooltip: 'The room this copy of your server code is running for. Every room has its own players, cloud variables and copy of this code; the database is shared by all of them', extensions: ['output_string']}],
-    ['dimodserver_sendeach', 'players', {message0: 'send each player in %1 the data %2', args0: [input('LIST'), input('DATA')], tooltip: 'Send data to every player (or username) in a list, like a team', extensions: ['shape_statement']}],
+    ['dimodserver_room', 'players', {message0: 'this room', tooltip: 'Each room runs its own copy of this code. The database is shared', extensions: ['output_string']}],
+    ['dimodserver_sendeach', 'players', {message0: 'send each player in %1 the data %2', args0: [input('LIST'), input('DATA')], tooltip: 'Players or usernames', extensions: ['shape_statement']}],
     ['dimodserver_setcloud', 'cloud', {message0: 'set cloud %1 to %2', args0: [input('NAME'), input('VALUE')], extensions: ['shape_statement']}],
     ['dimodserver_changecloud', 'cloud', {message0: 'change cloud %1 by %2', args0: [input('NAME'), input('VALUE')], extensions: ['shape_statement']}],
     ['dimodserver_getcloud', 'cloud', {message0: 'cloud %1', args0: [input('NAME')], extensions: ['output_string']}],
-    ['dimodserver_setplayercloud', 'cloud', {message0: 'set %1 \'s cloud %2 to %3', args0: [input('PLAYER'), input('NAME'), input('VALUE')], tooltip: 'A per-player cloud variable (☁ 👤): only that player sees it, and it is saved to their account', extensions: ['shape_statement']}],
+    ['dimodserver_setplayercloud', 'cloud', {message0: 'set %1 \'s cloud %2 to %3', args0: [input('PLAYER'), input('NAME'), input('VALUE')], tooltip: 'Only that player sees it, saved to their account', extensions: ['shape_statement']}],
     ['dimodserver_changeplayercloud', 'cloud', {message0: 'change %1 \'s cloud %2 by %3', args0: [input('PLAYER'), input('NAME'), input('VALUE')], extensions: ['shape_statement']}],
-    ['dimodserver_getplayercloud', 'cloud', {message0: '%1 \'s cloud %2', args0: [input('PLAYER'), input('NAME')], tooltip: 'A player\'s own value of a per-player cloud variable (☁ 👤)', extensions: ['output_string']}],
+    ['dimodserver_getplayercloud', 'cloud', {message0: '%1 \'s cloud %2', args0: [input('PLAYER'), input('NAME')], extensions: ['output_string']}],
+    ['dimodserver_grantachievement', 'cloud', {message0: 'give %1 achievement %2', args0: [input('PLAYER'), input('KEY')], tooltip: 'Logged-in players only', extensions: ['shape_statement']}],
+    ['dimodserver_takeachievement', 'cloud', {message0: 'take away %1 achievement %2', args0: [input('PLAYER'), input('KEY')], tooltip: '"all" takes every achievement', extensions: ['shape_statement']}],
+    ['dimodserver_submitscore', 'cloud', {message0: 'submit %1 \'s score %2 to leaderboard %3', args0: [input('PLAYER'), input('SCORE'), input('KEY')], tooltip: 'Keeps their best', extensions: ['shape_statement']}],
     ['dimodserver_save', 'cloud', {message0: 'save %1 as %2', args0: [input('VALUE'), input('KEY')], extensions: ['shape_statement']}],
     ['dimodserver_saved', 'cloud', {message0: 'saved value %1', args0: [input('KEY')], extensions: ['output_string']}],
     ['dimodserver_deletesaved', 'cloud', {message0: 'delete saved value %1', args0: [input('KEY')], extensions: ['shape_statement']}],
@@ -293,19 +292,19 @@ const BLOCKS = [
     ['dimodserver_changesaved', 'cloud', {message0: 'change saved value %1 by %2', args0: [input('KEY'), input('VALUE')], extensions: ['shape_statement']}],
     ['dimodserver_savedor', 'cloud', {message0: 'saved value %1 or %2 if not saved', args0: [input('KEY'), input('DEFAULT')], extensions: ['output_string']}],
     ['dimodserver_hassaved', 'cloud', {message0: '%1 is saved?', args0: [input('KEY')], extensions: ['output_boolean']}],
-    ['dimodserver_dbset', 'database', {message0: 'set database key %1 to %2', args0: [input('KEY'), input('VALUE')], tooltip: 'Saved until you change it, even when everyone leaves. Values can be text, numbers, lists or objects', extensions: ['shape_statement']}],
+    ['dimodserver_dbset', 'database', {message0: 'set database key %1 to %2', args0: [input('KEY'), input('VALUE')], tooltip: 'Stays when everyone leaves. 50 MB per game', extensions: ['shape_statement']}],
     ['dimodserver_dbchange', 'database', {message0: 'change database key %1 by %2', args0: [input('KEY'), input('VALUE')], extensions: ['shape_statement']}],
     ['dimodserver_dbdelete', 'database', {message0: 'delete database key %1', args0: [input('KEY')], extensions: ['shape_statement']}],
     ['dimodserver_dbget', 'database', {message0: 'database key %1', args0: [input('KEY')], extensions: ['output_string']}],
     ['dimodserver_dbgetor', 'database', {message0: 'database key %1 or %2 if missing', args0: [input('KEY'), input('DEFAULT')], extensions: ['output_string']}],
     ['dimodserver_dbhas', 'database', {message0: 'database has key %1?', args0: [input('KEY')], extensions: ['output_boolean']}],
-    ['dimodserver_dbkeys', 'database', {message0: 'database keys starting with %1', args0: [input('PREFIX')], tooltip: 'A list of keys, e.g. every key starting with "player:"', extensions: ['output_string']}],
+    ['dimodserver_dbkeys', 'database', {message0: 'database keys starting with %1', args0: [input('PREFIX')], extensions: ['output_string']}],
     ['dimodserver_dbsize', 'database', {message0: 'database MB used', tooltip: 'Out of 50 MB', extensions: ['output_number']}],
     ['dimodserver_log', 'cloud', {message0: 'log %1', args0: [input('VALUE')], extensions: ['shape_statement']}],
     ['dimodserver_every', 'control', {message0: 'every %1 seconds', args0: [input('SECONDS')], message1: '%1', args1: [substack], extensions: ['shape_statement']}],
     ['dimodserver_after', 'control', {message0: 'after %1 seconds', args0: [input('SECONDS')], message1: '%1', args1: [substack], extensions: ['shape_statement']}],
     ['dimodserver_foreach', 'control', {message0: 'for each %1 in %2', args0: [input('ITEM'), input('LIST')], message1: '%1', args1: [substack], extensions: ['shape_statement']}],
-    ['dimodserver_count', 'control', {message0: 'for %1 from %2 to %3', args0: [input('INDEX'), input('FROM'), input('TO')], message1: '%1', args1: [substack], tooltip: 'Counts up (or down) one at a time, including both ends', extensions: ['shape_statement']}],
+    ['dimodserver_count', 'control', {message0: 'for %1 from %2 to %3', args0: [input('INDEX'), input('FROM'), input('TO')], message1: '%1', args1: [substack], tooltip: 'Counts up or down, both ends included', extensions: ['shape_statement']}],
     ['dimodserver_index', 'control', {message0: 'index', canDragDuplicate: true, extensions: ['output_number']}],
     ['dimodserver_stoptimers', 'control', {message0: 'stop all timers', tooltip: 'Cancels every "every" and "after" that hasn\'t finished', extensions: ['shape_statement']}],
     ['dimodserver_break', 'control', {message0: 'stop this loop', extensions: ['shape_statement']}],
@@ -327,7 +326,7 @@ const BLOCKS = [
     ['dimodserver_endswith', 'operators', {message0: '%1 ends with %2?', args0: [input('TEXT'), input('SUFFIX')], extensions: ['output_boolean']}],
     ['dimodserver_letters', 'operators', {message0: 'letters %1 to %2 of %3', args0: [input('FROM'), input('TO'), input('TEXT')], extensions: ['output_string']}],
     ['dimodserver_trim', 'operators', {message0: 'trim spaces from %1', args0: [input('TEXT')], extensions: ['output_string']}],
-    ['dimodserver_uniqueid', 'operators', {message0: 'new unique id', tooltip: 'A random id, handy for matches and items', extensions: ['output_string']}],
+    ['dimodserver_uniqueid', 'operators', {message0: 'new unique id', extensions: ['output_string']}],
     ['dimodserver_newobject', 'objects', {message0: 'new object', extensions: ['output_string']}],
     ['dimodserver_newlist', 'objects', {message0: 'new list', extensions: ['output_string']}],
     ['dimodserver_getitem', 'objects', {message0: 'item %1 of %2', args0: [input('KEY'), input('OBJECT')], extensions: ['output_string']}],
@@ -352,6 +351,24 @@ const BLOCKS = [
     ['dimodserver_tojson', 'objects', {message0: '%1 as JSON', args0: [input('VALUE')], extensions: ['output_string']}],
     ['dimodserver_typeof', 'objects', {message0: 'type of %1', args0: [input('VALUE')], extensions: ['output_string']}]
 ];
+let gameStats = null;
+const loadGameStats = () => {
+    const game = getDimodProjectId();
+    if (!game) return;
+    fetch(`${(process.env.DIMOD_SITE_ORIGIN || '').replace(/\/+$/, '') || location.origin}/v2/play/stats`, {method: 'POST', headers: {'content-type': 'text/plain'}, body: JSON.stringify({op: 'info', game})})
+        .then(r => (r.ok ? r.json() : null)).then(d => { if (d) gameStats = d; }, () => null);
+};
+loadGameStats();
+window.addEventListener('focus', loadGameStats);
+if (window.BroadcastChannel) new BroadcastChannel('dimod-stats').addEventListener('message', loadGameStats);
+const statsMenu = (kind, fallback) => () => {
+    const list = gameStats ? gameStats[kind].map(x => [x.name, x.key]) : [];
+    return list.length ? list : [[fallback, fallback]];
+};
+BLOCKS.push(
+    ['dimodserver_achievementmenu', 'cloud', {message0: '%1', args0: [{type: 'field_dropdown', name: 'KEY', options: statsMenu('achievements', 'first-win')}], extensions: ['output_string']}],
+    ['dimodserver_boardmenu', 'cloud', {message0: '%1', args0: [{type: 'field_dropdown', name: 'KEY', options: statsMenu('boards', 'high-score')}], extensions: ['output_string']}]
+);
 const SERVER_OPCODES = new Set(BLOCKS.map(([opcode]) => opcode));
 const defineServerBlocks = ScratchBlocks => {
     for (const [opcode, category, json] of BLOCKS) {
@@ -407,7 +424,7 @@ const serverToolboxXML = () => `<xml style="display: none">
         <block type="dimodserver_randomplayer"/>
         <block type="dimodserver_sendeach">${text('LIST', '')}${text('DATA', 'hello')}</block>
         ${sep}
-        <label text="Players are split into rooms... this code runs once per room"/>
+        <label text="Rooms"/>
         <block type="dimodserver_room"/>
     `)}
     ${cat('Cloud', 'dimodServerCloud', COLOURS.cloud, `
@@ -415,15 +432,19 @@ const serverToolboxXML = () => `<xml style="display: none">
         <block type="dimodserver_changecloud">${text('NAME', 'score')}${num('VALUE', 1)}</block>
         <block type="dimodserver_getcloud">${text('NAME', 'score')}</block>
         ${sep}
-        <label text="Per-player (☁ 👤): each player has their own, saved to their account"/>
+        <label text="Per-player"/>
         <block type="dimodserver_setplayercloud">${text('PLAYER', '')}${text('NAME', 'coins')}${text('VALUE', '0')}</block>
         <block type="dimodserver_changeplayercloud">${text('PLAYER', '')}${text('NAME', 'coins')}${num('VALUE', 1)}</block>
         <block type="dimodserver_getplayercloud">${text('PLAYER', '')}${text('NAME', 'coins')}</block>
         ${sep}
+        <label text="Achievements"/>
+        <block type="dimodserver_grantachievement">${text('PLAYER', '')}${fill('KEY', 'dimodserver_achievementmenu')}</block>
+        <block type="dimodserver_takeachievement">${text('PLAYER', '')}${fill('KEY', 'dimodserver_achievementmenu')}</block>
+        <block type="dimodserver_submitscore">${text('PLAYER', '')}${num('SCORE', 100)}${fill('KEY', 'dimodserver_boardmenu')}</block>
+        ${sep}
         <block type="dimodserver_log">${text('VALUE', 'hello')}</block>
     `)}
     ${cat('Database', 'dimodServerDatabase', COLOURS.database, `
-        <label text="Saved between sessions, 50 MB per game"/>
         <block type="dimodserver_dbset">${text('KEY', 'high score')}${text('VALUE', '0')}</block>
         <block type="dimodserver_dbchange">${text('KEY', 'games played')}${num('VALUE', 1)}</block>
         <block type="dimodserver_dbdelete">${text('KEY', 'high score')}</block>

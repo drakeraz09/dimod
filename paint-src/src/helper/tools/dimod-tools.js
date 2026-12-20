@@ -17,9 +17,9 @@ import {
     lineStyleOf,
     setLineStyle,
     getVectorTip,
-    makeCustomMark,
-    bakeBrush
+    makeCustomMark
 } from '../../dimod/core';
+import {isGrain, roughness} from '../../dimod/texture';
 import {ART_BOARD_WIDTH, ART_BOARD_HEIGHT, clampViewBounds, CENTER} from '../view';
 import {styleShape, styleBlob} from '../style-path';
 import {getBrushMark, forEachLinePoint} from '../bitmap';
@@ -535,6 +535,26 @@ class DimodStrokeBrush {
         this.tipOnly = Boolean(this.tip);
         this.stamps = [];
         this.nextStamp = 0;
+        const size = Math.max(0.25, Number(brush.textureSize) || 1);
+        this.tex = isGrain(brush.texture) ?
+            {t: brush.texture, m: [size, 0, 0, size, 0, 0]} : null;
+        this.rough = this.tex && !this.custom ? roughness(this.tex.t) : 0;
+        if (this.rough) {
+            const edge = () => {
+                const vals = [];
+                return x => {
+                    const i = Math.floor(x);
+                    const f = x - i;
+                    while (vals.length <= i + 1) vals.push((Math.random() * 2) - 1);
+                    const s = f * f * (3 - (2 * f));
+                    return (vals[i] * (1 - s)) + (vals[i + 1] * s);
+                };
+            };
+            const span = Math.max(3, options.brushSize * 0.4);
+            const sides = [[edge(), edge()], [edge(), edge()]];
+            this.edge = (side, along) => 1 + (this.rough * (sides[side][0](along / span) +
+                (0.35 * sides[side][1](along * 2.2 / span))) / 1.35);
+        }
         if (brush.preset === 'SPRAY' || this.custom) {
             this.spray = new paper.CompoundPath({insert: false});
             styleBlob(this.spray, options);
@@ -552,6 +572,7 @@ class DimodStrokeBrush {
         if (!this.points) return null;
         this.add(event);
         let result;
+        if (this.spray) this.tag(this.spray);
         if (this.tip) {
             result = this.buildStampLine();
             this.spray.remove();
@@ -567,13 +588,20 @@ class DimodStrokeBrush {
             paper.project.activeLayer.addChild(result);
             setLiveOverlay(null);
             setLivePreviewSource(null);
-        } else { result = this.build(true); }
+        } else { result = this.tag(this.build(true)); }
         if (this.preview && this.preview !== result) this.preview.remove();
         this.preview = null;
         this.points = null;
         return result;
     }
     get current () { return this.preview; }
+    tag (item) {
+        if (this.tex && item) {
+            if (!item.data) item.data = {};
+            item.data.dimodTex = {t: this.tex.t, m: this.tex.m.slice()};
+        }
+        return item;
+    }
     startOverlay () {
         this.marks = [];
         const color = this.spray.fillColor;
@@ -640,7 +668,7 @@ class DimodStrokeBrush {
         this.points.push({point, along: this.length, pressure: this.pressureFor(event)});
         if (this.custom) { this.stampTo(this.points.length - 1); } else if (this.brush.preset === 'SPRAY') { this.sprayAt(point); } else {
             if (this.preview) this.preview.remove();
-            this.preview = this.build(false);
+            this.preview = this.tag(this.build(false));
         }
     }
     pressureFor (event) {
@@ -673,7 +701,7 @@ class DimodStrokeBrush {
         const empty = new paper.Path({insert: false});
         const resolved = path.unite(empty);
         path.remove();
-        if (resolved instanceof paper.Path) resolved.simplify(Math.max(0.4, 1 / paper.view.zoom));
+        if (resolved instanceof paper.Path) resolved.simplify(this.rough ? Math.max(0.8, 1.6 / paper.view.zoom) : Math.max(0.4, 1 / paper.view.zoom));
         styleBlob(resolved, this.options);
         return resolved;
     }
@@ -691,8 +719,9 @@ class DimodStrokeBrush {
         const right = [];
         for (let i = 0; i < n; i++) {
             const normal = this.normalAt(i).multiply(this.radiusAt(i, final));
-            left.push(this.points[i].point.add(normal));
-            right.push(this.points[i].point.subtract(normal));
+            const along = this.points[i].along;
+            left.push(this.points[i].point.add(this.rough ? normal.multiply(this.edge(0, along)) : normal));
+            right.push(this.points[i].point.subtract(this.rough ? normal.multiply(this.edge(1, along)) : normal));
         }
         const cap = (index, from) => {
             const center = this.points[index].point;
@@ -716,8 +745,9 @@ class DimodStrokeBrush {
         const right = [];
         for (let i = 0; i < this.points.length; i++) {
             const offset = nib.multiply(this.radiusAt(i, final));
-            left.push(this.points[i].point.add(offset));
-            right.push(this.points[i].point.subtract(offset));
+            const along = this.points[i].along;
+            left.push(this.points[i].point.add(this.rough ? offset.multiply(this.edge(0, along)) : offset));
+            right.push(this.points[i].point.subtract(this.rough ? offset.multiply(this.edge(1, along)) : offset));
         }
         return new paper.Path({segments: left.concat(right.reverse()), closed: true});
     }
@@ -780,9 +810,9 @@ class DimodStrokeBrush {
         }
         setLineStyle(line, lineStyleOf({type: 'BRUSH', brush: this.brush.preset, spacing: this.custom.spacing,
             scatter: this.custom.scatter, seed: 1 + Math.floor(Math.random() * 1e6), pressure}));
-        const result = bakeBrush(line) || line;
-        paper.project.activeLayer.addChild(result);
-        return result;
+        this.tag(line);
+        paper.project.activeLayer.addChild(line);
+        return line;
     }
     taperStamps () {
         if (!(this.brush.taper > 0) || !this.stamps.length) return;

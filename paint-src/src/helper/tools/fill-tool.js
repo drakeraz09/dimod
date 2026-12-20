@@ -1,5 +1,5 @@
 import paper from '@turbowarp/paper';
-import {isMirrorActive, mirrorPoint} from '../../dimod/core';
+import {applyBrushTexture, isMirrorActive, mirrorPoint} from '../../dimod/core';
 import {getHoveredItem} from '../hover';
 import {expandBy} from '../math';
 import {createGradientObject} from '../style-path';
@@ -211,6 +211,8 @@ class FillTool extends paper.Tool {
                 }
             }
 
+            const filled = this.addedFillItem || this.fillItem;
+            if (filled && filled.parent) applyBrushTexture(filled.parent instanceof paper.CompoundPath ? filled.parent : filled);
             this.mirrorFill(event.point);
             this.clearHoveredItem();
             this.fillItem = null;

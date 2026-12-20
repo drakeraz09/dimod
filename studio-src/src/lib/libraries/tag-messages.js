@@ -191,6 +191,11 @@ export default defineMessages({
         description: 'Tag for filtering a library by hardware.',
         id: 'pm.libraryTags.hardware'
     },
+    dimodlib: {
+        defaultMessage: 'Dimod Library',
+        description: 'Tag for extensions people added to the Dimod Library',
+        id: 'dimod.libraryTags.dimodlib'
+    },
     library: {
         defaultMessage: 'Collections',
         description: 'Tag for filtering a library by extension collections.',

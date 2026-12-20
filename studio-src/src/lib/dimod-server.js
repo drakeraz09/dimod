@@ -76,6 +76,9 @@ function startScript (room) {
       room.vars.set(real, toValue(clone(value)));
       if (inRoom(room)) out({method: 'set', name: real, value: room.vars.get(real)});
     },
+    grantAchievement: (player, key) => { if (targetIsMe(player)) log('system', 'Pretend server: would give achievement "' + key + '" (only the real server gives them)', room.name); },
+    takeAchievement: (player, key) => { if (targetIsMe(player)) log('system', 'Pretend server: would take away achievement "' + key + '"', room.name); },
+    submitScore: (player, key, score) => { if (targetIsMe(player)) log('system', 'Pretend server: would submit ' + score + ' to "' + key + '"', room.name); },
     getPlayerCloud: (player, name) => (targetIsMe(player) ? playerVars.get(playerCloudName(name)) ?? null : null),
     setPlayerCloud: (player, name, value) => {
       if (!targetIsMe(player)) throw new Error('setPlayerCloud: that player is not in this room');
@@ -628,6 +631,9 @@ class DimodGameClient {
             break;
         case 'set':
             this.vm.postIOData('cloud', {varUpdate: {name: msg.name, value: msg.value}});
+            break;
+        case 'achievement':
+            window.dispatchEvent(new CustomEvent('dimod-achievement', {detail: msg}));
             break;
         case 'data': {
             const data = typeof msg.data === 'string' ? msg.data : JSON.stringify(msg.data ?? '');

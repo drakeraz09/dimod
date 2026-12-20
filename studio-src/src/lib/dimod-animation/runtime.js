@@ -366,7 +366,7 @@ class StageRuntime {
     const key =
       layers || blendPose || compiled.dynamic || compiled.anyAfterimage
         ? ""
-        : `${record.serial}|${sec}|${st.dataVersion}|${st.overridesVersion}|${bindingEpoch()}|${spriteSerial(sprite)}|${detail}|${aa}|${this.ext.overridesEnabled}` +
+        : `${record.serial}|${sec}|${st.dataVersion}|${st.overridesVersion}|${bindingEpoch()}|${spriteSerial(sprite)}|${detail}|${aa}|${this.ext.overridesEnabled}|${target.ks5Swap || ""}` +
           (compiled.hasRandom ? `|${e.drawableID}` : "");
     const drawable = renderer._allDrawables[e.drawableID];
     if (key && key === e.key && !e.sharedWith && e.skin.contentKey === key) { this.attach(drawable, e.skin); return true; }
@@ -695,6 +695,7 @@ const ANIM_OPCODES = {
     loopCount: `${P}loopcount`,
     setSmoothing: `${P}setsmoothing`,
     setDetail: `${P}setdetail`,
+    setSwap: `${P}setswap`,
     menu: `${P}menu`,
     partMenu: `${P}partmenu`,
     eventMenu: `${P}eventmenu`
@@ -922,6 +923,9 @@ const installPrimitives = (runtime, host) => {
         const pl = player(util);
         if (pl) pl.playing = String(args.STATE) !== 'pause';
     };
+    p[O.setSwap] = (args, util) => {
+        util.target.ks5Swap = Cast.toString(args.SWAP).trim();
+    };
     p[O.setSpeed] = (args, util) => {
         const pl = player(util);
         if (pl) pl.speed = num(args.SPEED);
@@ -1047,7 +1051,7 @@ const installPrimitives = (runtime, host) => {
             for (const st of store.states.values()) st.detail = undefined;
         }
     };
-    compatBlocks.statementBlocks.push(O.play, O.playUntilDone, O.crossfade, O.stop, O.pause, O.setSpeed,
+    compatBlocks.statementBlocks.push(O.play, O.playUntilDone, O.crossfade, O.stop, O.pause, O.setSpeed, O.setSwap,
         O.render, O.setPart, O.resetPart, O.setData, O.setTimeMode, O.setSmoothing, O.setDetail);
     compatBlocks.outputBlocks.push(O.animation, O.name, O.duplicate, O.time, O.playing, O.duration, O.property,
         O.lastEvent, O.partValue, O.partProperty, O.partTouchingMouse, O.partTouchingXY, O.getData, O.mapTime, O.progress,

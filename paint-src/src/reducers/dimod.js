@@ -43,6 +43,8 @@ const initialState$6 = {
     sprayDensity: 30,
     lineProfile: 'UNIFORM',
     lineStyle: null,
+    texture: null,
+    textureSize: 1,
     lassoSmoothing: 2,
     warpGrid: 3
 };

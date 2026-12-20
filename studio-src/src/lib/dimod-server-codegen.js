@@ -244,6 +244,7 @@ const generateServerCode = workspace => {
         case 'operator_letter_of': return `${text(b, 'STRING')}.charAt(${num(b, 'LETTER')} - 1)`;
         case 'operator_length': return `${text(b, 'STRING')}.length`;
         case 'operator_contains': return `${text(b, 'STRING1')}.toLowerCase().includes(${text(b, 'STRING2')}.toLowerCase())`;
+        case 'dimodserver_achievementmenu': case 'dimodserver_boardmenu': return JSON.stringify(b.getFieldValue('KEY'));
         case 'dimodserver_players': return 'players()';
         case 'dimodserver_playercount': return 'playerCount()';
         case 'dimodserver_room': return 'room';
@@ -376,6 +377,9 @@ const generateServerCode = workspace => {
         case 'procedures_call': return `${callProc(b)};\n`;
         case 'procedures_return': return `return ${expr(b, 'return')};\n`;
         case 'dimodserver_setcloud': return `setCloud(${expr(b, 'NAME')}, ${expr(b, 'VALUE')});\n`;
+        case 'dimodserver_grantachievement': return `grantAchievement(${expr(b, 'PLAYER')}, ${expr(b, 'KEY')});\n`;
+        case 'dimodserver_takeachievement': return `takeAchievement(${expr(b, 'PLAYER')}, ${expr(b, 'KEY')});\n`;
+        case 'dimodserver_submitscore': return `submitScore(${expr(b, 'PLAYER')}, ${expr(b, 'KEY')}, ${num(b, 'SCORE')});\n`;
         case 'dimodserver_setplayercloud': return `setPlayerCloud(${expr(b, 'PLAYER')}, ${expr(b, 'NAME')}, ${expr(b, 'VALUE')});\n`;
         case 'dimodserver_changeplayercloud': use('toNum'); return `setPlayerCloud(${expr(b, 'PLAYER')}, ${expr(b, 'NAME')}, toNum(getPlayerCloud(${expr(b, 'PLAYER')}, ${expr(b, 'NAME')})) + ${num(b, 'VALUE')});\n`;
         case 'dimodserver_save': return `storage.set(${expr(b, 'KEY')}, ${expr(b, 'VALUE')});\n`;

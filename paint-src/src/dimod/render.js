@@ -1,6 +1,7 @@
 import paper from '@turbowarp/paper';
 import Modes from '../lib/modes';
 import {getPaintingLayer} from './store';
+import {drawRun, texKey} from './texture';
 const addSegments = (p2d, path) => {
     const segments = path._segments;
     const length = segments.length;
@@ -165,7 +166,8 @@ const firstLive = layer => {
     }
     return liveFrom;
 };
-const cache$2 = {canvas: null, size: null, t: null, items: null, itemSet: null, bounds: null, misses: 0, settled: true};
+const cache$2 = {size: null, t: null, items: null, itemSet: null, bounds: null, misses: 0, settled: true,
+    layer: null, inner: null};
 const dirtyRoots = new Set();
 let settleTimer = null;
 const boundsOf = item => {
@@ -179,14 +181,32 @@ const boundsOf = item => {
 const sameTransform = (a, b) => a && b && a.a === b.a && a.b === b.b && a.c === b.c && a.d === b.d &&
     a.e === b.e && a.f === b.f;
 const viewRect = () => { const view = paper.view; const pad = 4 / (view.zoom || 1); return view.bounds.expand(pad); };
+const drawList = (ctx, inner, list, shown) => {
+    for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        const key = texKey(item);
+        if (key) {
+            const run = shown(item) ? [item] : [];
+            while (i + 1 < list.length && texKey(list[i + 1]) === key) {
+                i++;
+                if (shown(list[i])) run.push(list[i]);
+            }
+            if (run.length > 1) drawRun(ctx, run, inner);
+            else if (run.length) run[0].draw(ctx, inner);
+            continue;
+        }
+        if (shown(item)) item.draw(ctx, inner);
+    }
+};
 const drawItems = (ctx, layer, inner, list, area) => {
     const clipItem = layer._getClipItem();
     if (clipItem) clipItem.draw(ctx, inner.extend({clip: true}));
-    for (const item of list) {
-        if (item === clipItem) continue;
-        if (area && !boundsOf(item).intersects(area)) continue;
-        item.draw(ctx, inner);
-    }
+    drawList(ctx, inner, list, item => item !== clipItem && (!area || boundsOf(item).intersects(area)));
+};
+const shiftedParam = (param, t, ox, oy) => {
+    const pr = param.pixelRatio || 1;
+    const view = new paper.Matrix(t.a / pr, t.b / pr, t.c / pr, t.d / pr, t.e / pr, t.f / pr);
+    return param.extend({offset: new paper.Point(ox / pr, oy / pr), viewMatrix: view.isIdentity() ? null : view});
 };
 const toDevice = (rect, t) => {
     const xs = [];
@@ -211,51 +231,143 @@ const requestSettle = () => {
     settleTimer = setTimeout(() => { cache$2.settled = true; requestRedraw(); }, VIEW_SETTLE_MS);
 };
 const live = {canvas: null, slow: false};
+const TILE = 512;
+const worldOf = (t, x0, y0, x1, y1) => {
+    const inv = t.inverse();
+    const xs = [];
+    const ys = [];
+    for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+        xs.push((inv.a * x) + (inv.c * y) + inv.e);
+        ys.push((inv.b * x) + (inv.d * y) + inv.f);
+    }
+    const pad = 4 / (paper.view.zoom || 1);
+    return new paper.Rectangle(Math.min(...xs) - pad, Math.min(...ys) - pad,
+        Math.max(...xs) - Math.min(...xs) + (2 * pad), Math.max(...ys) - Math.min(...ys) + (2 * pad));
+};
+const tiles = {map: new Map(), pool: [], gen: 0, timer: null, region: null};
+const tileRange = (x0, y0, x1, y1) => {
+    const r = tiles.region;
+    const out = [];
+    for (let j = Math.max(r.j0, Math.floor(y0 / TILE)); j <= Math.min(r.j1, Math.floor((y1 - 1) / TILE)); j++) {
+        for (let i = Math.max(r.i0, Math.floor(x0 / TILE)); i <= Math.min(r.i1, Math.floor((x1 - 1) / TILE)); i++) out.push([i, j]);
+    }
+    return out;
+};
+const tileAt = (i, j) => {
+    const key = `${i},${j}`;
+    let tile = tiles.map.get(key);
+    if (!tile) {
+        const canvas = tiles.pool.pop() || document.createElement('canvas');
+        canvas.width = TILE;
+        canvas.height = TILE;
+        tile = {i, j, canvas, ok: false};
+        tiles.map.set(key, tile);
+    }
+    return tile;
+};
+const paintTile = (tile, list, area, part) => {
+    const t = cache$2.t;
+    const x = tile.canvas.getContext('2d');
+    const ox = tile.i * TILE;
+    const oy = tile.j * TILE;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    let box = area ? toDevice(area, t) : null;
+    if (part) box = {x: part.x + ox, y: part.y + oy, w: part.r - part.x, h: part.b - part.y};
+    if (box) {
+        x.save();
+        x.beginPath();
+        x.rect(box.x - ox, box.y - oy, box.w, box.h);
+        x.clip();
+        x.clearRect(box.x - ox, box.y - oy, box.w, box.h);
+    } else if (!list) x.clearRect(0, 0, TILE, TILE);
+    x.setTransform(t.a, t.b, t.c, t.d, t.e - ox, t.f - oy);
+    let own = worldOf(t, ox, oy, ox + TILE, oy + TILE);
+    if (box) own = own.intersect(worldOf(t, box.x, box.y, box.x + box.w, box.y + box.h));
+    drawItems(x, cache$2.layer, shiftedParam(cache$2.inner, t, ox, oy), list || cache$2.items, own);
+    if (box) x.restore();
+    if (part) tile.part = part;
+    else if (!list && !area) tile.ok = true;
+};
+const resetTiles = t => {
+    tiles.gen++;
+    tiles.map.forEach(tile => tiles.pool.push(tile.canvas));
+    tiles.map.clear();
+    cache$2.t = t;
+};
+const fillTiles = () => {
+    if (tiles.timer && tiles.timerGen === tiles.gen) return;
+    clearTimeout(tiles.timer);
+    const gen = tiles.gen;
+    tiles.timerGen = gen;
+    tiles.timer = setTimeout(() => {
+        tiles.timer = null;
+        if (gen !== tiles.gen || !cache$2.items || (pressed && !tiles.moving)) return;
+        const r = tiles.region;
+        const cx = (r.i0 + r.i1) / 2;
+        const cy = (r.j0 + r.j1) / 2;
+        const todo = [];
+        for (let j = r.j0; j <= r.j1; j++) {
+            for (let i = r.i0; i <= r.i1; i++) {
+                const tile = tiles.map.get(`${i},${j}`);
+                if (!tile || !tile.ok) todo.push([i, j]);
+            }
+        }
+        todo.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
+        const start = performance.now();
+        while (todo.length && performance.now() - start < 8) paintTile(tileAt(...todo.shift()));
+        if (todo.length) fillTiles();
+    }, 16);
+};
 const drawLayer = function (ctx, param, viewMatrix, strokeMatrix) {
     if (param.clip || !(this.data && this.data.isPaintingLayer) || window.__dimodNoRenderCache ||
             typeof ctx.getTransform !== 'function') { return originalDraw.call(this, ctx, param, viewMatrix, strokeMatrix); }
     const layer = this;
     const children = this._children;
     const inner = param.extend({clipItem: this._getClipItem(), clip: false});
-    const area = viewRect();
     const from = firstLive(this);
-    if (from < MIN_STATIC) { drawItems(ctx, layer, inner, children, area); return; }
+    if (from < MIN_STATIC) { drawItems(ctx, layer, inner, children, viewRect()); return; }
     const t = ctx.getTransform();
     const canvas = ctx.canvas;
-    const size = `${canvas.width}x${canvas.height}`;
-    if (!cache$2.canvas) cache$2.canvas = document.createElement('canvas');
-    const off = cache$2.canvas;
-    const octx = off.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const size = `${W}x${H}`;
     const list = children.slice(0, from);
     const fresh = cache$2.items && cache$2.size === size && !staticDirty;
     let moving = false;
+    cache$2.layer = layer;
+    cache$2.inner = inner;
     const paintAll = () => {
-        if (off.width !== canvas.width) off.width = canvas.width;
-        if (off.height !== canvas.height) off.height = canvas.height;
-        octx.setTransform(1, 0, 0, 1, 0, 0);
-        octx.clearRect(0, 0, off.width, off.height);
-        octx.save();
-        octx.setTransform(t);
-        drawItems(octx, layer, inner, list, area);
-        octx.restore();
+        resetTiles(t);
+        const mx = Math.round(Math.min(W, 1600) * 0.4);
+        const my = Math.round(Math.min(H, 1200) * 0.4);
+        tiles.region = {i0: Math.floor(-mx / TILE), j0: Math.floor(-my / TILE),
+            i1: Math.floor((W + mx - 1) / TILE), j1: Math.floor((H + my - 1) / TILE)};
         cache$2.size = size;
-        cache$2.t = t;
         cache$2.settled = false;
         remember(list, from);
     };
+    const covered = () => {
+        const inv = cache$2.t.multiply(t.inverse());
+        const r = tiles.region;
+        return [[0, 0], [W, 0], [0, H], [W, H]].every(([x, y]) => {
+            const px = (inv.a * x) + (inv.c * y) + inv.e;
+            const py = (inv.b * x) + (inv.d * y) + inv.f;
+            return px >= r.i0 * TILE && py >= r.j0 * TILE && px <= (r.i1 + 1) * TILE && py <= (r.j1 + 1) * TILE;
+        });
+    };
     if (fresh && !sameTransform(cache$2.t, t) && !cache$2.settled && !dirtyRoots.size &&
             cache$2.items.length === list.length && list.every((item, i) => item === cache$2.items[i])) {
-        moving = true;
+        if (covered()) moving = true;
+        else paintAll();
         requestSettle();
     } else if (fresh && sameTransform(cache$2.t, t)) {
         const cached = cache$2.items;
         const prefix = cached.length <= list.length && cached.every((item, i) => item === list[i]);
+        if (!prefix || dirtyRoots.size || list.length > cached.length) tiles.map.forEach(tile => { if (!tile.ok) tile.part = null; });
         if (prefix && !dirtyRoots.size) {
             if (list.length > cached.length) {
-                octx.save();
-                octx.setTransform(t);
-                drawItems(octx, layer, inner, list.slice(cached.length), area);
-                octx.restore();
+                const added = list.slice(cached.length);
+                tiles.map.forEach(tile => tile.ok && paintTile(tile, added));
                 remember(list, from);
             }
         } else {
@@ -270,21 +382,14 @@ const drawLayer = function (ctx, param, viewMatrix, strokeMatrix) {
             for (const item of list) {
                 if (!cache$2.itemSet.has(item) || dirtyRoots.has(item)) add(boundsOf(item));
             }
-            const visibleArea = rect && rect.intersect(area);
-            if (!visibleArea || visibleArea.width <= 0 || visibleArea.height <= 0) {
-                remember(list, from);
-            } else if (visibleArea.width * visibleArea.height > area.width * area.height * PARTIAL_LIMIT) { paintAll(); } else {
-                const box = toDevice(visibleArea, t);
-                octx.save();
-                octx.setTransform(1, 0, 0, 1, 0, 0);
-                octx.beginPath();
-                octx.rect(box.x, box.y, box.w, box.h);
-                octx.clip();
-                octx.clearRect(box.x, box.y, box.w, box.h);
-                octx.setTransform(t);
-                drawItems(octx, layer, inner, list, visibleArea.expand(4 / (paper.view.zoom || 1)));
-                octx.restore();
-                remember(list, from);
+            remember(list, from);
+            if (rect && rect.width > 0 && rect.height > 0) {
+                const dirty = rect.expand(4 / (paper.view.zoom || 1));
+                const box = toDevice(dirty, t);
+                for (const [i, j] of tileRange(box.x, box.y, box.x + box.w, box.y + box.h)) {
+                    const tile = tiles.map.get(`${i},${j}`);
+                    if (tile && tile.ok) paintTile(tile, null, dirty);
+                }
             }
         }
         cache$2.misses = 0;
@@ -298,7 +403,7 @@ const drawLayer = function (ctx, param, viewMatrix, strokeMatrix) {
             cache$2.items = null;
             dirtyRoots.clear();
             staticDirty = false;
-            drawItems(ctx, layer, inner, children, area);
+            drawItems(ctx, layer, inner, children, viewRect());
             return;
         }
         paintAll();
@@ -317,11 +422,38 @@ const drawLayer = function (ctx, param, viewMatrix, strokeMatrix) {
             }
         }
     }
+    tiles.moving = moving;
+    const m = moving ? t.multiply(cache$2.t.inverse()) : new DOMMatrix();
+    const inv = m.inverse();
+    const xs = [];
+    const ys = [];
+    for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H]]) {
+        xs.push((inv.a * x) + (inv.c * y) + inv.e);
+        ys.push((inv.b * x) + (inv.d * y) + inv.f);
+    }
     ctx.save();
-    if (moving) { const m = t.multiply(cache$2.t.inverse()); ctx.setTransform(m); } else { ctx.setTransform(1, 0, 0, 1, 0, 0); }
-    ctx.drawImage(off, 0, 0);
+    ctx.setTransform(m);
+    const vx0 = Math.floor(Math.min(...xs));
+    const vy0 = Math.floor(Math.min(...ys));
+    const vx1 = Math.ceil(Math.max(...xs));
+    const vy1 = Math.ceil(Math.max(...ys));
+    for (const [i, j] of tileRange(vx0, vy0, vx1, vy1)) {
+        const tile = tileAt(i, j);
+        if (!tile.ok) {
+            const need = {x: Math.max(0, vx0 - (i * TILE)), y: Math.max(0, vy0 - (j * TILE)),
+                r: Math.min(TILE, vx1 - (i * TILE)), b: Math.min(TILE, vy1 - (j * TILE))};
+            const had = tile.part;
+            if (moving || (need.x === 0 && need.y === 0 && need.r === TILE && need.b === TILE)) paintTile(tile);
+            else if (!had || need.x < had.x || need.y < had.y || need.r > had.r || need.b > had.b) {
+                paintTile(tile, null, null, had ? {x: Math.min(had.x, need.x), y: Math.min(had.y, need.y),
+                    r: Math.max(had.r, need.r), b: Math.max(had.b, need.b)} : need);
+            }
+        }
+        ctx.drawImage(tile.canvas, i * TILE, j * TILE);
+    }
     ctx.restore();
-    if (from < children.length) drawLive(ctx, layer, inner, children.slice(from), area, t);
+    fillTiles();
+    if (from < children.length) drawLive(ctx, layer, inner, children.slice(from), viewRect(), t);
 };
 const drawLive = (ctx, layer, inner, list, area, t) => {
     const ratio = window.devicePixelRatio || 1;
@@ -473,18 +605,46 @@ const newParam = function (view) {
         updateMatrix: true
     });
 };
-const snapshot = function (items) {
+const deviceBox = (rect, grow) => {
+    const view = paper.view;
+    const pr = view.pixelRatio;
+    const pts = [rect.topLeft, rect.topRight, rect.bottomLeft, rect.bottomRight].map(p => view.projectToView(p));
+    const xs = pts.map(p => p.x * pr);
+    const ys = pts.map(p => p.y * pr);
+    return {x: Math.floor(Math.min(...xs)) - grow, y: Math.floor(Math.min(...ys)) - grow,
+        r: Math.ceil(Math.max(...xs)) + grow, b: Math.ceil(Math.max(...ys)) + grow};
+};
+const snapshot = function (items, box) {
     const view = paper.view;
     const element = view.element;
+    const r = box || {x: 0, y: 0, r: element.width, b: element.height};
     const canvas = document.createElement('canvas');
-    canvas.width = element.width;
-    canvas.height = element.height;
+    canvas.width = Math.max(1, r.r - r.x);
+    canvas.height = Math.max(1, r.b - r.y);
     const context = canvas.getContext('2d');
+    context.translate(-r.x, -r.y);
     context.scale(view.pixelRatio, view.pixelRatio);
     view.matrix.applyToContext(context);
-    const param = newParam(view);
-    for (const item of items) item.draw(context, param);
-    return canvas;
+    const param = newParam(view).extend({offset: new paper.Point(r.x / view.pixelRatio, r.y / view.pixelRatio)});
+    drawList(context, param, items, () => true);
+    return {canvas, box: r};
+};
+const movingShot = items => {
+    const element = paper.view.element;
+    const W = element.width;
+    const H = element.height;
+    let rect = null;
+    for (const item of items) rect = rect ? rect.unite(item.strokeBounds) : item.strokeBounds;
+    const full = deviceBox(rect, 4);
+    let k = 1;
+    const clamp = () => ({x: Math.max(full.x, -W * k), y: Math.max(full.y, -H * k),
+        r: Math.min(full.r, W * (1 + k)), b: Math.min(full.b, H * (1 + k))});
+    let box = clamp();
+    while (k > 0.1 && (box.r - box.x) * (box.b - box.y) > 16e6) {
+        k -= 0.2;
+        box = clamp();
+    }
+    return Object.assign(snapshot(items, box), {full});
 };
 const unionBounds = function (items) {
     let rect = null;
@@ -502,32 +662,48 @@ const patch = function (layer) {
         const clipItem = !param.clip && this._getClipItem();
         param = param.extend({clipItem, clip: false});
         if (clipItem) clipItem.draw(context, param.extend({clip: true}));
-        context.save();
-        context.setTransform(1, 0, 0, 1, 0, 0);
-        context.drawImage(cache$1.staticCanvas, 0, 0);
-        context.restore();
-        let moved = false;
-        if (cache$1.movingCanvas) {
+        const blit = (shot, x, y) => {
+            context.save();
+            context.setTransform(1, 0, 0, 1, 0, 0);
+            context.drawImage(shot.canvas, shot.box.x + x, shot.box.y + y);
+            context.restore();
+        };
+        if (cache$1.below) blit(cache$1.below, 0, 0);
+        let shift = null;
+        if (cache$1.shot) {
             const bounds = unionBounds(cache$1.moving);
             const start = cache$1.movingBounds;
             if (bounds && Math.abs(bounds.width - start.width) < 1e-6 &&
                 Math.abs(bounds.height - start.height) < 1e-6) {
                 const m = paper.view.matrix;
+                const pr = paper.view.pixelRatio;
                 const dx = bounds.x - start.x;
                 const dy = bounds.y - start.y;
-                const pr = paper.view.pixelRatio;
-                context.save();
-                context.setTransform(1, 0, 0, 1, 0, 0);
-                context.drawImage(cache$1.movingCanvas, ((m.a * dx) + (m.c * dy)) * pr, ((m.b * dx) + (m.d * dy)) * pr);
-                context.restore();
-                moved = true;
+                shift = [((m.a * dx) + (m.c * dy)) * pr, ((m.b * dx) + (m.d * dy)) * pr];
+                const {full, box} = cache$1.shot;
+                const element = paper.view.element;
+                const need = {x: Math.max(0, full.x + shift[0]), y: Math.max(0, full.y + shift[1]),
+                    r: Math.min(element.width, full.r + shift[0]), b: Math.min(element.height, full.b + shift[1])};
+                if (need.r > need.x && need.b > need.y && (need.x < box.x + shift[0] || need.y < box.y + shift[1] ||
+                        need.r > box.r + shift[0] || need.b > box.b + shift[1])) {
+                    cache$1.shot = movingShot(cache$1.moving);
+                    cache$1.movingBounds = bounds;
+                    shift = [0, 0];
+                }
             }
         }
+        let shown = false;
         for (const child of this._children) {
             if (child === clipItem || cache$1.static.has(child)) continue;
-            if (moved && cache$1.movingSet.has(child)) continue;
+            if (shift && cache$1.movingSet.has(child)) {
+                if (!shown) blit(cache$1.shot, shift[0], shift[1]);
+                shown = true;
+                continue;
+            }
             child.draw(context, param);
         }
+        if (cache$1.above) blit(cache$1.above, 0, 0);
+        if (overlay && !param.clip) drawOverlay(this, context, param);
     };
 };
 const build = function () {
@@ -540,18 +716,24 @@ const build = function () {
     const moving = children.filter(child => child.selected || child.fullySelected ||
         (child.children && child.getItems({selected: true}).length));
     const movingSet = new Set(moving);
-    const statics = children.filter(child => !movingSet.has(child) &&
-        before && before.get(child) === segmentCount(child));
+    const at = moving.map(child => children.indexOf(child));
+    const together = at.length && Math.max(...at) - Math.min(...at) === at.length - 1;
+    const still = children.map(child => !movingSet.has(child) && before && before.get(child) === segmentCount(child));
+    const first = still.indexOf(false);
+    const last = still.lastIndexOf(false);
+    const below = first < 0 ? children : children.slice(0, first);
+    const above = first < 0 ? [] : children.slice(last + 1);
     patch(layer);
     cache$1 = {
         layer,
         matrix: paper.view.matrix.clone(),
-        static: new Set(statics),
-        staticCanvas: snapshot(statics),
+        static: new Set(below.concat(above)),
+        below: below.length ? snapshot(below) : null,
+        above: above.length ? snapshot(above) : null,
         moving,
         movingSet,
-        movingCanvas: mode === Modes.SELECT && moving.length && segmentCount({children: moving}) >= MIN_SEGMENTS$1 ?
-            snapshot(moving) : null,
+        shot: mode === Modes.SELECT && together && segmentCount({children: moving}) >= MIN_SEGMENTS$1 ?
+            movingShot(moving) : null,
         movingBounds: moving.length ? unionBounds(moving) : null
     };
 };

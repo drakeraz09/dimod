@@ -7,7 +7,8 @@ import bindAll from 'lodash.bindall';
 import CopyPasteHOC from '../hocs/copy-paste-hoc.jsx';
 import ModeToolsComponent from '../components/mode-tools/mode-tools.jsx';
 import {clearSelectedItems, redrawSelectionBox, setSelectedItems} from '../reducers/selected-items';
-import {setHistoryLabel, registerCommands, setLineProfile, setLineStyle} from '../dimod/core';
+import {setHistoryLabel, registerCommands, setLineProfile, setLineStyle, strokeToFill} from '../dimod/core';
+import {setTexture} from '../dimod/texture';
 import {getRotationPivot, noteRotation} from '../dimod/pivot';
 import {
     setItemSelection,
@@ -71,6 +72,8 @@ class ModeTools extends React.Component {
             'handleFlipHorizontal',
             'handleApplyLineProfile',
             'handleApplyLineStyle',
+            'handleApplyTexture',
+            'handleStrokeToFill',
             'handleRotate',
             'commitRotate',
             'handleFlipVertical',
@@ -497,6 +500,30 @@ class ModeTools extends React.Component {
         }
         if (changed) this.props.onUpdateImage();
     }
+    handleApplyTexture (key, size) {
+        let changed = false;
+        for (let item of getSelectedLeafItems()) {
+            if (item.parent instanceof paper.CompoundPath) item = item.parent;
+            if (!(item instanceof paper.Path || item instanceof paper.CompoundPath)) continue;
+            setTexture(item, key, size);
+            changed = true;
+        }
+        if (changed) this.props.onUpdateImage();
+    }
+    handleStrokeToFill () {
+        const made = [];
+        for (let item of getSelectedLeafItems()) {
+            if (item.parent instanceof paper.CompoundPath) item = item.parent;
+            if (made.includes(item)) continue;
+            const shape = strokeToFill(item);
+            if (shape) made.push(shape);
+        }
+        if (!made.length) return;
+        clearPaperSelection(this.props.clearSelectedItems);
+        made.forEach(shape => { shape.selected = true; });
+        this.props.setSelectedItems(this.props.format);
+        this.props.onUpdateImage();
+    }
     handleFlipHorizontal () {
         const selectedItems = getSelectedRootItems();
         if (isBitmap(this.props.format) && selectedItems.length === 0) {
@@ -807,6 +834,8 @@ class ModeTools extends React.Component {
                 onFlipHorizontal={this.handleFlipHorizontal}
                 onApplyLineProfile={this.handleApplyLineProfile}
                 onApplyLineStyle={this.handleApplyLineStyle}
+                onApplyTexture={this.handleApplyTexture}
+                onStrokeToFill={this.handleStrokeToFill}
                 onFlipVertical={this.handleFlipVertical}
                 onRotate={this.handleRotate}
                 onCenterSelection={this.handleCenterSelection}

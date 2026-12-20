@@ -256,13 +256,15 @@ class ScrollableCanvas extends React.Component {
             // Scroll horizontally (based on vertical scroll delta)
             // This is needed as for some browser/system combinations which do not set deltaX.
             // See #156.
-            const dx = deltaY / paper.view.zoom;
-            pan(dx, 0);
+            const m = paper.view.matrix;
+            const step = new paper.Point(deltaY / paper.view.zoom, 0).rotate(-Math.atan2(m.b, m.a) * 180 / Math.PI);
+            pan(step.x, step.y);
             this.props.updateViewBounds(paper.view.matrix);
         } else {
-            const dx = deltaX / paper.view.zoom;
-            const dy = deltaY / paper.view.zoom;
-            pan(dx, dy);
+            const m = paper.view.matrix;
+            const step = new paper.Point(deltaX / paper.view.zoom, deltaY / paper.view.zoom)
+                .rotate(-Math.atan2(m.b, m.a) * 180 / Math.PI);
+            pan(step.x, step.y);
             this.props.updateViewBounds(paper.view.matrix);
             if (paper.tool) {
                 paper.tool.view._handleMouseEvent('mousemove', event, fixedPoint);

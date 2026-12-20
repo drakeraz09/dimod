@@ -58,7 +58,7 @@ const FontModal = props => (
                         <div className={styles.openButtonText}>
                             <div className={styles.openButtonTextMain}>
                                 <FormattedMessage
-                                    defaultMessage="Add font from a file"
+                                    defaultMessage="Add font from a file, Google Fonts or a link"
                                     description="Part of font management modal"
                                     id="tw.fonts.custom1"
                                 />

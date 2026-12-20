@@ -51,6 +51,7 @@ import {syncSymbols} from '../reducers/dimod';
 import {setHistoryMode} from '../dimod/core';
 import {startSymbolSync, stopSymbolSync} from '../dimod/items';
 import {installRenderCache, installLevelOfDetail} from '../dimod/render';
+import {installTextures} from '../dimod/texture';
 import {LIVETEST} from '../lib/dimod-flags';
 
 import Modes, {BitmapModes, VectorModes} from '../lib/modes';
@@ -185,10 +186,12 @@ class PaintEditor extends React.Component {
         });
         setLocalTool(this.props.mode);
         setHistoryMode(this.props.mode);
+        if (!LIVETEST) installTextures();
         if (LIVETEST) {
             this.uninstallRenderCache = installRenderCache(() => this.props.mode);
             installGridSnap(() => this.props.mode);
             installLevelOfDetail();
+            installTextures();
             this.uninstallMirrorApply = installMirrorApply(() => this.props.mode);
             this.uninstallViewGestures = installViewGestures({
                 onViewChanged: () => {
