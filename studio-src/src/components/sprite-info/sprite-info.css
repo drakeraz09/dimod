@@ -195,6 +195,17 @@
 
 .sprite-info .row-primary {
     margin-bottom: 0;
+    flex-wrap: nowrap;
+}
+
+.sprite-info .row-primary > .group:first-child,
+.sprite-info .row-primary > .group:first-child > * {
+    min-width: 0;
+}
+
+.sprite-info .row-primary .sprite-input {
+    min-width: 3.5rem;
+    flex-shrink: 1;
 }
 
 .sprite-info .label,
