@@ -5,15 +5,14 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: calc(2 * $grid-unit);
-    margin-left: calc(2 * $grid-unit);
+    gap: .5rem;
     flex-wrap: wrap;
     row-gap: $grid-unit;
 }
 
 .group {
     display: flex;
-    gap: $grid-unit;
+    gap: .25rem;
 }
 
 .button {
@@ -64,8 +63,8 @@
 }
 
 .icon {
-    width: 1.75rem;
-    height: 1.75rem;
+    width: 1.5rem;
+    height: 1.5rem;
 }
 
 [theme="dark"] .icon {

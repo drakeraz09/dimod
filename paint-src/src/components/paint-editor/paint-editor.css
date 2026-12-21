@@ -395,3 +395,33 @@ $border-radius: .5rem;
 /* keep fullscreen btn visible when shrunk */
 .bottom-row > .canvas-controls { flex: 1 1 0; min-width: 0; }
 .bottom-row > .extra-view-controls { flex-shrink: 0; margin-left: 0; margin-right: calc(2 * $grid-unit); }
+.bottom-row .zoom-controls,
+.bottom-row .canvas-controls :global(.sa-paintEditorZoomControls-wrapper) {
+    gap: .5rem;
+    align-items: center;
+}
+.bottom-row .zoom-controls > [class*="button-group"],
+.bottom-row .canvas-controls :global(.sa-paintEditorZoomControls-wrapper) > * {
+    margin: 0;
+    gap: .25rem;
+}
+.bottom-row .canvas-controls :global(.sa-onion-button.sa-onion-caret),
+.bottom-row .canvas-controls :global(.sa-paint-snap-button.sa-paint-snap-caret) {
+    min-width: .75rem;
+    width: .75rem;
+    padding: 0;
+    margin-left: -.3rem;
+    background: transparent;
+    color: $text-primary;
+    opacity: .7;
+}
+.bottom-row .canvas-controls :global(.sa-onion-button[data-enabled="true"]:not(.sa-onion-caret)),
+.bottom-row .canvas-controls :global(.sa-paint-snap-button[data-enabled="true"]:not(.sa-paint-snap-caret)) {
+    background: $motion-primary;
+}
+.extra-view-controls button {
+    color: $motion-primary;
+}
+.extra-view-controls button[class*="_on_"] {
+    color: var(--dimod-on-accent, white);
+}

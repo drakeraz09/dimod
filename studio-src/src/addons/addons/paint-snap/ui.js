@@ -83,7 +83,7 @@ export function initUI({ addon, msg }) {
   settingButton.addEventListener("click", () => setSettingsOpen(!areSettingsOpen()));
   settingButton.title = msg("settings");
   settingButton.classList.add("sa-paint-snap-caret");
-  settingButton.innerHTML = `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5l5 5 5-5"/></svg>`;
+  settingButton.innerHTML = `<svg viewBox="0 0 6 4" width="6" height="4"><path d="M0 0h6L3 4z" fill="currentColor"/></svg>`;
   controlsGroup.appendChild(settingButton);
 
   const settingsOpenUpdaters = [];

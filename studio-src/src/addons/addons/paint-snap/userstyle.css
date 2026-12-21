@@ -159,3 +159,9 @@
 .sa-paint-snap-button.sa-paint-snap-caret[data-enabled="true"] {
   color: var(--text-primary, #575e75);
 }
+.sa-paint-snap-image {
+  --dimod-dark-icon-filter: url(#dimod-accent-filter-dark);
+}
+html.dimod-custom-accent .sa-paint-snap-image {
+  filter: var(--dimod-icon-filter, none);
+}
